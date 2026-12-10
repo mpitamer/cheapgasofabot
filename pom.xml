@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>gasofa.bot</groupId>
   <artifactId>cheapgasofabot</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
   <name>CheapGasofaBot</name>
   <description>Bot de Telegram que compara precios de carburantes en España.</description>
   <licenses>
@@ -22,7 +22,7 @@
   <properties>
     <maven.compiler.release>27</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <telegrambots.version>10.3.0</telegrambots.version>
+    <telegrambots.version>10.4.0</telegrambots.version>
   </properties>
   <dependencies>
     <dependency>
@@ -119,6 +119,53 @@
           </execution>
         </executions>
       </plugin>
+      <plugin>
+        <!--
+          El plugin shade deja en target/ una copia sin dependencias (original-cheapgasofabot.jar)
+          que no puede ejecutarse sola. Se borra para que solo quede el JAR ejecutable.
+          Va después de shade y en la misma fase, así que se ejecuta tras él.
+        -->
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-antrun-plugin</artifactId>
+        <version>3.2.0</version>
+        <executions>
+          <execution>
+            <id>borrar-jar-sin-dependencias</id>
+            <phase>package</phase>
+            <goals><goal>run</goal></goals>
+            <configuration>
+              <target>
+                <delete file="${project.build.directory}/original-${project.build.finalName}.jar"/>
+              </target>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
     </plugins>
   </build>
+  <profiles>
+    <!--
+      Compilación local: si existe .telegram-token en la raíz del proyecto, se incluye dentro del JAR
+      para arrancar con "java -jar" sin más configuración. El archivo está en .gitignore y el JAR se
+      genera en target/, también ignorado, así que el token nunca se sube al repositorio.
+      En CI el archivo no existe y el perfil no se activa.
+    -->
+    <profile>
+      <id>token-local</id>
+      <activation>
+        <file><exists>${basedir}/.telegram-token</exists></file>
+      </activation>
+      <build>
+        <resources>
+          <resource>
+            <directory>${project.basedir}/src/main/resources</directory>
+          </resource>
+          <resource>
+            <directory>${project.basedir}</directory>
+            <includes><include>.telegram-token</include></includes>
+          </resource>
+        </resources>
+      </build>
+    </profile>
+  </profiles>
 </project>
