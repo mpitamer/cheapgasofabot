@@ -20,11 +20,13 @@ export JAVA_HOME=/ruta/al/jdk-27
 sh mvnw clean verify
 ```
 
-Comprueba que la versión es 27 y que Maven termina con `BUILD SUCCESS`. El archivo ejecutable con dependencias es `target/cheapgasofabot.jar`. Las pruebas usan un catálogo local y simulan Telegram, por lo que puedes compilarlas y ejecutarlas antes de configurar el bot.
+Comprueba que la versión es 27 y que Maven termina con `BUILD SUCCESS`. El archivo ejecutable con dependencias es `target/cheapgasofabot.jar`, el único JAR que queda en `target/`. Las pruebas usan un catálogo local y simulan Telegram, por lo que puedes compilarlas y ejecutarlas antes de configurar el bot.
 
 ## 2. Configurar el token
 
 Si ya tienes `.telegram-token` en esta carpeta, puedes pasar al arranque. Para una instalación nueva, guarda el token facilitado por BotFather en ese archivo de texto UTF-8, en una sola línea. También puedes inyectar la variable de entorno `TELEGRAM_BOT_TOKEN` desde la configuración de tu servicio. La variable tiene prioridad cuando contiene un valor.
+
+Si `.telegram-token` existe al compilar, el perfil Maven `token-local` lo incluye dentro del JAR, de modo que el JAR arranca desde cualquier carpeta sin más configuración. El archivo y todos los `*.jar` están en `.gitignore`: **no subas ni compartas ese JAR**, porque contiene el token. Orden de búsqueda del token: variable de entorno, archivo en el directorio de arranque y, por último, el incluido en el JAR.
 
 ## 3. Arrancar, comprobar y detener
 
@@ -42,7 +44,7 @@ Si ya tienes `.telegram-token` en esta carpeta, puedes pasar al arranque. Para u
 
 Cuando aparezca `Bot iniciado`, abre el chat y envía `/help`. Para comprobar la búsqueda, comparte una ubicación o escribe una localidad. Cambia el carburante en la primera fila y pulsa «Obtener ubicación» en la estación que elijas. En un primer arranque puede haber una breve espera hasta que se descargue el catálogo.
 
-Usa una sola instancia por token. Para detener una ejecución en primer plano, pulsa **Ctrl+C**. Detén la instancia antes de sustituir el JAR y vuelve a ejecutar el comando de arranque.
+Usa una sola instancia por token. Para detener una ejecución en primer plano, pulsa **Ctrl+C**: el bot deja de recibir mensajes y termina las respuestas en curso antes de salir. Detén la instancia antes de sustituir el JAR y vuelve a ejecutar el comando de arranque.
 
 ## Incidencias frecuentes
 
@@ -50,5 +52,6 @@ Usa una sola instancia por token. Para detener una ejecución en primer plano, p
 | --- | --- |
 | Java indica que la versión del archivo de clase es incompatible | Ejecuta el JAR con el mismo JDK 27 que usaste para compilar. |
 | El bot pide el token aunque el archivo existe | Comprueba el directorio desde el que has arrancado el proceso. El archivo se resuelve respecto a ese directorio. |
-| El catálogo no está disponible | Revisa el acceso al Ministerio y los permisos de escritura para `descarga.json`. Tras un fallo, el proceso reintenta la actualización y puede servir la última copia válida. |
+| El catálogo no está disponible | Revisa el acceso al Ministerio y los permisos de escritura para `descarga.json`. Tras un fallo, el proceso reintenta a los 1, 2, 4 y 8 minutos y mientras tanto sirve la última copia válida. |
 | Telegram indica un conflicto al recibir actualizaciones | Comprueba si otra instancia está utilizando el mismo token. |
+| `Unable to establish loopback connection` al arrancar o en `ServicioPreciosTest` (Windows) | La carpeta temporal usa un nombre corto (`NOMBRE~1`). Arranca con `.\iniciar-bot.ps1`, o añade `-Djdk.net.unixdomain.tmpdir=<ruta corta>` a `java`; para las pruebas, `-DargLine=-Djdk.net.unixdomain.tmpdir=<ruta corta>` a Maven. |

@@ -3,3 +3,6 @@ descarga.json
 precios-*.tmp
 .env
 .telegram-token
+# Ningún JAR debe subirse: el de compilación local puede llevar el token dentro.
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
