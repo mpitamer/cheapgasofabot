@@ -1,4 +1,4 @@
-# Arranca CheapGasofaBot desde el JAR compilado (target/cheapgasofabot.jar).
+﻿# Arranca CheapGasofaBot desde el JAR compilado (target/cheapgasofabot.jar).
 #
 # Se ejecuta desde la raíz del proyecto para que descarga.json y .telegram-token se resuelvan ahí.
 # jdk.net.unixdomain.tmpdir apunta a una ruta corta: en algunos equipos Windows la carpeta temporal

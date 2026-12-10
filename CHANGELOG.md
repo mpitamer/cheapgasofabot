@@ -1,5 +1,10 @@
 # Historial de cambios
 
+## Sin publicar
+
+- `crear-portable.ps1` genera una versión portable para Windows (`dist/CheapGasofaBot-portable.zip`) con su propio Java, el token y la última copia de precios. `dist/` está en `.gitignore`.
+- Los scripts `.ps1` se guardan en UTF-8 con BOM para que Windows PowerShell 5.1 muestre bien las tildes.
+
 ## 1.1.0 · 10/12/2026
 
 ### Rendimiento y uso simultáneo

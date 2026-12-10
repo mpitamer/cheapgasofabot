@@ -6,3 +6,5 @@ precios-*.tmp
 # Ningún JAR debe subirse: el de compilación local puede llevar el token dentro.
 *.jar
 !.mvn/wrapper/maven-wrapper.jar
+# Versión portable generada por crear-portable.ps1: lleva el token dentro.
+dist/

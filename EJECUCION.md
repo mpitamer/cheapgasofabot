@@ -46,6 +46,12 @@ Cuando aparezca `Bot iniciado`, abre el chat y envía `/help`. Para comprobar la
 
 Usa una sola instancia por token. Para detener una ejecución en primer plano, pulsa **Ctrl+C**: el bot deja de recibir mensajes y termina las respuestas en curso antes de salir. Detén la instancia antes de sustituir el JAR y vuelve a ejecutar el comando de arranque.
 
+## Versión portable para otro PC (Windows)
+
+`.\crear-portable.ps1` genera `dist\CheapGasofaBot-portable.zip` a partir del JAR compilado. El zip incluye un Java reducido (creado con `jlink`, por lo que el otro equipo no necesita instalar Java), el JAR con el token, la última copia de precios, un lanzador `Iniciar CheapGasofaBot.cmd` y un `LEEME.txt`. En el otro PC basta con descomprimirlo y hacer doble clic en el lanzador.
+
+Requiere un JDK con `jlink` en este equipo (lo busca en `JAVA_HOME` o en `C:\Program Files\Java`) y haber compilado antes con `.telegram-token`. **El zip contiene el token**: `dist/` está en `.gitignore`. No lo compartas y ejecuta el bot en un solo equipo a la vez.
+
 ## Incidencias frecuentes
 
 | Síntoma | Comprobación |
