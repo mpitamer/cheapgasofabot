@@ -2,7 +2,7 @@
 
 Bot de Telegram para comparar precios de carburante en España y encontrar los puntos de recarga eléctrica más cercanos. Envía una ubicación, un código postal de cinco cifras o el nombre de una localidad o municipio. Recibirás un listado con hasta tres estaciones (🥇🥈🥉), sus precios para el carburante elegido y cuánto más cuestan que la más barata, distancia, dirección, horario publicado y fecha del catálogo. La primera fila de botones permite cambiar de combustible con un toque. El bot confirma la selección y recalcula el mismo listado. Pulsa el botón numerado «Obtener ubicación» para recibir el mapa de esa estación.
 
-Para coches eléctricos, `/cargadores` muestra los tres puntos de recarga más cercanos y `/cargarapida` solo los de 50 kW o más. Cada ficha indica la potencia máxima con su tipo de carga (🐢 lenta, 🔋 semirrápida, ⚡ rápida, 🚀 ultrarrápida), la distancia, los conectores (CCS2, Tipo 2, CHAdeMO…) con su potencia y si hay que llevar cable, el número de puntos, el operador, la dirección, el horario, las formas de pago y los servicios cercanos. Los botones pasan de un modo a otro (gasolineras, todos los cargadores, carga rápida) sin repetir la búsqueda.
+Para coches eléctricos, `/cargadores` muestra los tres puntos de recarga más cercanos y `/cargarapida` solo los de 50 kW o más. Cada ficha, sobria y apoyada en la tipografía más que en los iconos, indica la potencia máxima con su tipo de carga (🐢 lenta, 🔋 semirrápida, ⚡ rápida, 🚀 ultrarrápida), la distancia, los conectores (CCS2, Tipo 2, CHAdeMO…) con su potencia y si hay que llevar cable, el número de puntos, el operador, la dirección, el horario, las formas de pago y los servicios cercanos. Los botones pasan de un modo a otro (gasolineras, todos los cargadores, carga rápida) sin repetir la búsqueda.
 
 **Autor:** Moisés Pita Merino.
 
@@ -34,6 +34,8 @@ El catálogo del Ministerio se descarga al arrancar y cada 10 minutos, en segund
 ### Puntos de recarga
 
 Los cargadores eléctricos están mucho más dispersos que las gasolineras, así que no se usan radios fijos: el bot muestra siempre los tres puntos más cercanos que cumplan el filtro, estén a la distancia que estén. Si el tercero está a más de 5 km, el listado avisa de que ha ampliado la búsqueda. Con `/cargarapida` solo cuentan los puntos con algún conector de 50 kW o más, y también se muestran tres.
+
+Muchos sitios oficiales se llaman con un código interno del operador. En ese caso el bot muestra el nombre del lugar que aparece en la dirección (por ejemplo «Repsol») o, si no lo hay, el del operador.
 
 Por texto, el lugar se sitúa con sus propios puntos de recarga (municipio o código postal) y, si no tiene ninguno, con sus gasolineras, para mostrar igualmente los cargadores más cercanos a ese pueblo.
 

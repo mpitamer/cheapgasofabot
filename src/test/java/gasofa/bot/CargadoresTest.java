@@ -152,26 +152,60 @@ class CargadoresTest {
     @Test void presentaLasFichasConLoMasImportante() throws Exception {
         var datos = cargadores();
         var ficha = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("B1"), 30.02));
-        assertTrue(ficha.startsWith("Electrolinera Sur</b>"));
-        assertTrue(ficha.contains("⚡ <b>Hasta 100 kW · carga rápida</b>"));
-        assertTrue(ficha.contains("30,02 km"));
-        assertTrue(ficha.contains("CCS2 ×1 · 100 kW"));
-        assertTrue(ficha.indexOf("CCS2") < ficha.indexOf("CHAdeMO"), "de más a menos potencia");
-        assertTrue(ficha.contains("🏢 Operador Tres"));
-        assertTrue(ficha.contains("24 h todos los días"));
-        assertTrue(ficha.contains("💳 App · Tarjeta bancaria"));
-        assertTrue(ficha.contains("☕ Junto a: cafetería"));
+        assertEquals("""
+                Electrolinera Sur</b>
+                ⚡ <b>Rápida · 100 kW</b> · a 30,02 km
+                <b>CCS2</b> 1 × 100 kW · <b>CHAdeMO</b> 1 × 50 kW
+                2 puntos de carga · Operador Tres
+                📍 Calle Mayor 1, 28900 Getafe (Madrid)
+                <i>Abierto 24 h todos los días</i>
+                <i>Pago con app o tarjeta bancaria · Al aire libre, junto a cafetería</i>""", ficha);
+        long iconos = ficha.codePoints().filter(c -> c > 0x2000).count();
+        assertTrue(iconos <= 3, "la ficha se apoya en la tipografía, no en los iconos: " + iconos);
 
         var lento = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1));
-        assertTrue(lento.contains("🐢 <b>Hasta 7,4 kW · carga lenta</b>"));
-        assertTrue(lento.contains("Schuko ×1 · 3,7 kW · <i>trae tu cable</i>"));
+        assertTrue(lento.contains("🐢 <b>Lenta · 7,4 kW</b>"));
+        assertTrue(lento.contains("<b>Schuko</b> 1 × 3,7 kW <i>(lleva tu cable)</i>"));
+        assertTrue(lento.contains("Horario") == false && lento.contains("Abierto 24 h"));
+        var centro = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A2"), 2));
+        assertTrue(centro.contains("<i>Horario · L-V 08:00-22:00 · S-D 10:00-14:00</i>"));
 
         assertEquals("L-V 08:00-22:00 · S-D 10:00-14:00", Formato.horario(datos.punto("A2").horario()));
         assertEquals("Abierto según temporada", Formato.horario("Abierto según temporada"));
         assertEquals("L-V 09:00-21:30 · S-D cerrado", Formato.horario("Lunes (09:00 - 21:30) Martes (09:00 - 21:30) "
                 + "Miercoles (09:00 - 21:30) Jueves (09:00 - 21:30) Viernes (09:00 - 21:30) Sabado (00:00 - 00:00) Domingo (00:00 - 00:00)"));
         assertEquals("", Formato.horario(TODOS_LOS_DIAS_24H.replace("23:59", "00:00")), "sin horario informado");
-        assertEquals("🚀 <b>Hasta 350 kW · carga ultrarrápida</b>", Formato.clasePotencia(350));
-        assertEquals("🔋 <b>Hasta 22 kW · carga semirrápida</b>", Formato.clasePotencia(22));
+        assertEquals("🚀 <b>Ultrarrápida · 350 kW</b>", Formato.clasePotencia(350));
+        assertEquals("🔋 <b>Semirrápida · 22 kW</b>", Formato.clasePotencia(22));
+        assertEquals("app", Formato.pagos(new java.util.LinkedHashSet<>(java.util.List.of("apps"))));
+        assertEquals("Junto a cafetería y tienda", Formato.entorno("", java.util.List.of("cafe", "shop", "cafe")));
+    }
+
+    /**
+     * Muchos sitios oficiales se llaman con un código interno del operador: se sustituye por un
+     * nombre legible sacado de la dirección, del propio código o del operador.
+     */
+    @Test void sustituyeLosNombresQueSonCodigos() {
+        assertArrayEquals(new String[]{"Repsol", "C. Alto Del Retiro, Sn, 28051"},
+                Cargadores.nombreLegible("62031026110006", "Repsol - C. Alto Del Retiro, Sn, 28051", "Endesa X Way"));
+        assertArrayEquals(new String[]{"Iberdrola", "N-301,32"},
+                Cargadores.nombreLegible("MU-Murcia-050", "N-301,32", "Iberdrola"));
+        assertArrayEquals(new String[]{"Piscina Municipal", "C/ Gabriel Alomar,4"},
+                Cargadores.nombreLegible("ES*INC*E PISCINA MUNICIPAL", "C/ Gabriel Alomar,4", "Ajuntament d'Inca"));
+        assertArrayEquals(new String[]{"Ajuntament des Castell", "Carrer de s'Escola, SN"},
+                Cargadores.nombreLegible("ES*CAS*3", "Carrer de s'Escola, SN", "Ajuntament des Castell"));
+        assertArrayEquals(new String[]{"Parking Saba Plaza Mostenses", "Plaza De Los Mostenses"},
+                Cargadores.nombreLegible("Parking Saba Plaza Mostenses", "Plaza De Los Mostenses", "Op"),
+                "un nombre normal no se toca");
+        assertArrayEquals(new String[]{"Endesa X Way", "N-6 - Km 5"},
+                Cargadores.nombreLegible("6201", "N-6 - Km 5", "Endesa X Way"), "un prefijo con cifras no es un nombre");
+
+        assertEquals("Endesa X Way", Cargadores.empresa("ENDESA X WAY, S.L."));
+        assertEquals("Iberdrola", Cargadores.empresa("IBERDROLA CLIENTES S.A.U"));
+        assertEquals("Etecnic Movilidad Electrica", Cargadores.empresa("Etecnic Movilidad Electrica, SRL"));
+        assertEquals("Tesla Spain", Cargadores.empresa("Tesla Spain SLU"));
+        assertEquals("Eranovum E-Mobility", Cargadores.empresa("ERANOVUM E-MOBILITY, S.L."));
+        assertEquals("Ajuntament d'Inca", Cargadores.empresa("AJUNTAMENT D'INCA"));
+        assertEquals("Zunder", Cargadores.empresa("ZUNDER"));
     }
 }

@@ -282,7 +282,7 @@ class CheapGasofaBotTest {
         enviados.clear();
         bot.consume(mensaje("\"text\":\"/cargadores Ávila\""));
         var porLugar = ((SendMessage) enviados.getFirst()).getText();
-        assertTrue(porLugar.contains("Alrededor de «Ávila»") && porLugar.contains("1. Plaza Ávila"));
+        assertTrue(porLugar.contains("<i>Alrededor de «Ávila»</i>") && porLugar.contains("1. Plaza Ávila"));
         enviados.clear();
         bot.consume(mensaje("\"text\":\"san jose\""));
         assertTrue(((SendMessage) enviados.getFirst()).getText().contains("1. Garaje Lento"));

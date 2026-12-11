@@ -9,6 +9,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.regex.Pattern;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -37,6 +38,14 @@ final class Cargadores implements ServicioDatos.Datos {
      * calcular la distancia completa.
      */
     private static final double KM_POR_GRADO = 111.19;
+    /** Forma jurídica al final del nombre de una empresa («, S.L.», « S.A.U», « SLU», «, SRL»…). */
+    private static final Pattern FORMA_JURIDICA = Pattern.compile(
+            "[,\\s]+(S\\.?\\s?R\\.?\\s?L\\.?|S\\.?\\s?L\\.?\\s?U?\\.?|S\\.?\\s?A\\.?\\s?U?\\.?|S\\.?\\s?C\\.?\\s?C\\.?\\s?L\\.?)$",
+            Pattern.CASE_INSENSITIVE);
+    /** Código de punto de recarga seguido de un nombre: «ES*INC*E PISCINA MUNICIPAL». */
+    private static final Pattern CODIGO_CON_NOMBRE = Pattern.compile("[A-Z]{2}\\*[A-Z0-9]+\\*\\S*\\s+(.+)");
+    /** Palabras que no se escriben con mayúscula inicial dentro de un nombre. */
+    private static final Set<String> ENLACES = Set.of("de", "del", "la", "las", "los", "el", "y", "e", "i", "en", "des");
     private static final DateTimeFormatter FORMATO_FECHA =
             DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm").withZone(ZoneId.of("Europe/Madrid"));
 
@@ -247,10 +256,83 @@ final class Cargadores implements ServicioDatos.Datos {
                     : id;
             double maxima = 0;
             for (var c : conectores) maxima = Math.max(maxima, c.potenciaKw());
-            return new PuntoRecarga(identificador, nombre.isEmpty() ? operador : nombre, operador, direccion,
+            String empresa = empresa(operador);
+            var legible = nombreLegible(nombre, direccion, empresa);
+            return new PuntoRecarga(identificador, legible[0], empresa, legible[1],
                     municipio, provincia, codigo, horario, latitud, longitud, Math.max(puntos, 1), conectores,
                     pagos, tipoSitio, servicios, maxima);
         }
+    }
+
+    /**
+     * Elige un nombre que una persona entienda. Casi la mitad de los sitios oficiales se llaman con
+     * un código interno del operador («62031026110006», «MU-Murcia-050», «ES*CAS*3»). En ese caso:
+     * <ol>
+     *   <li>si el código lleva un nombre detrás («ES*INC*E PISCINA MUNICIPAL»), se usa ese nombre;</li>
+     *   <li>si la dirección empieza por el nombre del lugar («Repsol - C. Alto del Retiro, Sn»), se
+     *       usa ese nombre y se quita de la dirección;</li>
+     *   <li>si no, se usa el nombre de la empresa operadora.</li>
+     * </ol>
+     * Los nombres en mayúsculas se pasan a mayúscula inicial para que no parezcan gritos.
+     * @return nombre legible y dirección (sin el nombre del lugar, si se ha extraído de ella)
+     */
+    static String[] nombreLegible(String nombre, String direccion, String empresa) {
+        if (!esCodigo(nombre)) return new String[]{capitalizar(nombre), direccion};
+        var conNombre = CODIGO_CON_NOMBRE.matcher(nombre);
+        if (conNombre.matches()) return new String[]{capitalizar(conNombre.group(1)), direccion};
+        int guion = direccion.indexOf(" - ");
+        if (guion > 0 && guion <= 40 && direccion.substring(0, guion).chars().noneMatch(Character::isDigit)
+                && !direccion.substring(guion + 3).isBlank()) {
+            return new String[]{capitalizar(direccion.substring(0, guion).strip()), direccion.substring(guion + 3).strip()};
+        }
+        return new String[]{empresa.isBlank() ? "Punto de recarga" : empresa, direccion};
+    }
+
+    /** Un nombre es un código si está vacío o es una sola «palabra» con cifras. */
+    private static boolean esCodigo(String nombre) {
+        String n = nombre.strip();
+        return n.isEmpty() || CODIGO_CON_NOMBRE.matcher(n).matches()
+                || (n.indexOf(' ') < 0 && n.chars().anyMatch(Character::isDigit));
+    }
+
+    /**
+     * Nombre comercial de la empresa: sin forma jurídica, sin el sufijo «Clientes» de las
+     * comercializadoras («IBERDROLA CLIENTES S.A.U» → «Iberdrola») y con mayúscula inicial.
+     */
+    static String empresa(String operador) {
+        String limpio = capitalizar(FORMA_JURIDICA.matcher(operador.strip()).replaceAll("").strip());
+        if (limpio.endsWith(" Clientes")) limpio = limpio.substring(0, limpio.length() - " Clientes".length());
+        return limpio.isEmpty() ? operador.strip() : limpio;
+    }
+
+    /**
+     * Pasa un texto escrito todo en mayúsculas a mayúscula inicial («ERANOVUM E-MOBILITY» →
+     * «Eranovum E-Mobility», «AJUNTAMENT D'INCA» → «Ajuntament d'Inca»). Conserva en mayúsculas las palabras de una o dos letras (siglas como
+     * «X» o «BP») salvo los enlaces («de», «la»…). Un texto que ya tiene minúsculas no se toca.
+     */
+    static String capitalizar(String texto) {
+        if (texto.chars().anyMatch(Character::isLowerCase)) return texto;
+        var resultado = new StringBuilder(texto.length());
+        boolean primera = true;
+        for (var palabra : texto.toLowerCase(Locale.ROOT).split(" ")) {
+            if (!resultado.isEmpty()) resultado.append(' ');
+            if (palabra.isEmpty()) continue;
+            if (!primera && ENLACES.contains(palabra)) {
+                resultado.append(palabra);
+            } else if (palabra.length() <= 2 && palabra.chars().allMatch(Character::isLetter)) {
+                resultado.append(palabra.toUpperCase(Locale.ROOT));
+            } else {
+                // Mayúscula al principio y tras guion, apóstrofo o punto: «e-mobility» → «E-Mobility».
+                // Las elisiones van en minúscula dentro del nombre: «Ajuntament d'Inca».
+                boolean inicio = primera || !(palabra.startsWith("d'") || palabra.startsWith("l'"));
+                for (char c : palabra.toCharArray()) {
+                    resultado.append(inicio ? Character.toUpperCase(c) : c);
+                    inicio = c == '-' || c == '\'' || c == '.' || c == '(';
+                }
+            }
+            primera = false;
+        }
+        return resultado.toString();
     }
 
     /** Datos de un conector mientras se lee. */

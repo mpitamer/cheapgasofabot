@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>gasofa.bot</groupId>
   <artifactId>cheapgasofabot</artifactId>
-  <version>1.2.0</version>
+  <version>1.2.1</version>
   <name>CheapGasofaBot</name>
   <description>Bot de Telegram que compara precios de carburantes en España.</description>
   <licenses>
