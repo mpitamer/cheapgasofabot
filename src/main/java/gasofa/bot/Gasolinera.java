@@ -20,16 +20,12 @@ record Gasolinera(String id, String nombre, String direccion, String localidad, 
     }
 
     /**
-     * Calcula la distancia de círculo máximo con la fórmula de Haversine y el radio medio terrestre.
+     * Calcula la distancia de círculo máximo hasta un origen (ver {@link Geo#distanciaKm}).
      * @param lat latitud del origen en grados
      * @param lon longitud del origen en grados
      * @return distancia en kilómetros sobre la superficie terrestre
      */
     double distanciaKm(double lat, double lon) {
-        double senoLat = Math.sin(Math.toRadians(latitud - lat) / 2);
-        double senoLon = Math.sin(Math.toRadians(longitud - lon) / 2);
-        double a = senoLat * senoLat + Math.cos(Math.toRadians(lat)) * Math.cos(Math.toRadians(latitud))
-                * senoLon * senoLon;
-        return 6371.0088 * 2 * Math.asin(Math.sqrt(Math.clamp(a, 0, 1)));
+        return Geo.distanciaKm(lat, lon, latitud, longitud);
     }
 }

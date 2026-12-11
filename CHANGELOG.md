@@ -1,6 +1,25 @@
 # Historial de cambios
 
-## Sin publicar
+## 1.2.0 · 11/12/2026
+
+### Puntos de recarga para coches eléctricos
+
+- Nuevos comandos `/cargadores` y `/cargarapida`: muestran los tres puntos de recarga más cercanos (todos, o solo los de 50 kW o más). El radio se adapta para mostrar siempre tres opciones y el listado avisa cuando ha tenido que ampliar la búsqueda más allá de 5 km.
+- Cada ficha muestra la potencia máxima con su tipo de carga (🐢 lenta, 🔋 semirrápida, ⚡ rápida, 🚀 ultrarrápida), la distancia, los conectores agrupados con su potencia y si hay que llevar cable, los puntos de carga, el operador, la dirección, el horario resumido («L-V 09:00-21:30 · S-D cerrado», «24 h todos los días»), las formas de pago y los servicios cercanos.
+- Botones para alternar entre todos los cargadores y carga rápida, para pasar de los cargadores a las gasolineras y viceversa sin repetir la búsqueda, y «🗺️ Obtener ubicación» para cada punto. La preferencia de modo se recuerda por usuario.
+- Búsqueda por municipio o código postal; si el lugar no tiene cargadores, se sitúa con sus gasolineras y se muestran los más cercanos.
+- Datos del Punto de Acceso Nacional (DGT/MITERD, DATEX II), descargados cada 6 horas en segundo plano, con la misma protección ante caídas que los precios. El XML de unos 85 MB se lee en flujo (menos de 1 s y unos 20 MB en memoria) y con las entidades externas desactivadas.
+- Si los datos de cargadores aún no están disponibles, se avisa sin afectar a las búsquedas de gasolineras.
+
+### Código
+
+- `ServicioPrecios` pasa a ser `ServicioDatos`, un servicio genérico configurado por fuente (origen, caché, intervalo, límite de descarga, lector y avisos). Conserva el comportamiento anterior para los precios.
+- La búsqueda por lugar (`IndiceLugares`), los cálculos geográficos (`Geo`) y la presentación de los mensajes (`Formato`) se separan en clases propias, compartidas por gasolineras y cargadores.
+- `Modo`, una interfaz sellada que implementan `Combustible` y `Recarga`, representa lo que busca el usuario. El compilador obliga a tratar cualquier modo nuevo.
+- Los botones de cambio de modo usan el prefijo `modo:`. Se sigue aceptando `fuel:` para los listados enviados por versiones anteriores.
+- Ocho pruebas nuevas (19 en total): lectura del XML, rechazo de documentos inválidos y de XXE, búsqueda de los tres más cercanos, filtro de carga rápida, búsqueda por lugar, fichas, flujo completo en el bot y descarga de la nueva fuente.
+
+### Portable
 
 - `crear-portable.ps1` genera una versión portable para Windows (`dist/CheapGasofaBot-portable.zip`) con su propio Java, el token y la última copia de precios. `dist/` está en `.gitignore`.
 - Los scripts `.ps1` se guardan en UTF-8 con BOM para que Windows PowerShell 5.1 muestre bien las tildes.

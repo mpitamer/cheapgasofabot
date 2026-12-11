@@ -2,6 +2,7 @@ package gasofa.bot;
 
 import tools.jackson.databind.ObjectMapper;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageText;
 import org.telegram.telegrambots.meta.api.objects.User;
@@ -23,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * @author Moisés Pita Merino
  */
 class CheapGasofaBotTest {
+    /** Estado de cargadores aún sin datos, para las pruebas que solo usan gasolineras. */
+    static final ServicioDatos.Estado<Cargadores> SIN_CARGADORES = new ServicioDatos.Estado<>(null, "Descargando cargadores");
     /**
      * Simula la búsqueda, dos cambios de combustible y la selección del mapa. Comprueba el orden y el
      * contenido de las operaciones enviadas.
@@ -35,7 +38,7 @@ class CheapGasofaBotTest {
                     return null;
                 });
         var catalogo = CatalogoTest.catalogo();
-        var bot = new CheapGasofaBot(cliente, () -> new ServicioPrecios.Estado(catalogo, "Últimos datos guardados"), "cheap_bot");
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, "Últimos datos guardados"), () -> SIN_CARGADORES, "cheap_bot");
         bot.consume(mensaje("\"location\":{\"latitude\":40,\"longitude\":-3}"));
         assertEquals(1, enviados.size());
         var menu = assertInstanceOf(SendMessage.class, enviados.getFirst());
@@ -46,7 +49,7 @@ class CheapGasofaBotTest {
         assertTrue(menu.getText().contains("🥇 <b>1. Diagonal"));
         assertTrue(menu.getText().contains("(+0,10 €)"), "muestra cuánto más cuesta que la más barata");
         var teclado = ((InlineKeyboardMarkup) menu.getReplyMarkup()).getKeyboard();
-        assertEquals(4, teclado.size());
+        assertEquals(5, teclado.size(), "carburantes, tres estaciones y fila de cargadores");
         var cambio = new CallbackQuery();
         cambio.setId("combustible");
         cambio.setFrom(User.builder().id(3L).firstName("Ana").isBot(false).build());
@@ -78,7 +81,7 @@ class CheapGasofaBotTest {
         var listado = (SendMessage) enviados.getFirst();
         assertTrue(listado.getText().contains("2. Norte"));
         var filas = ((InlineKeyboardMarkup) listado.getReplyMarkup()).getKeyboard();
-        assertEquals(3, filas.size());
+        assertEquals(4, filas.size());
         var consulta = new CallbackQuery();
         consulta.setId("seleccion");
         consulta.setData(filas.get(2).getFirst().getCallbackData());
@@ -118,7 +121,7 @@ class CheapGasofaBotTest {
                     return null;
                 });
         var catalogo = CatalogoTest.catalogo();
-        var bot = new CheapGasofaBot(cliente, () -> new ServicioPrecios.Estado(catalogo, ""), "cheap_bot");
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""), () -> SIN_CARGADORES, "cheap_bot");
         bot.consume(mensaje("group", "\"text\":\"/otro\""));
         assertTrue(enviados.isEmpty());
         bot.consume(mensaje("group", "\"text\":\"/otro@cheap_bot\""));
@@ -154,7 +157,7 @@ class CheapGasofaBotTest {
                     return null;
                 });
         var catalogo = CatalogoTest.catalogo();
-        var bot = new CheapGasofaBot(cliente, () -> new ServicioPrecios.Estado(catalogo, ""), "cheap_bot");
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""), () -> SIN_CARGADORES, "cheap_bot");
         var lote = new ArrayList<Update>();
         for (int chat = 100; chat < 120; chat++) {
             lote.add(mensaje("private", chat, "\"location\":{\"latitude\":40,\"longitude\":-3}"));
@@ -190,7 +193,7 @@ class CheapGasofaBotTest {
                     return null;
                 });
         var catalogo = CatalogoTest.catalogo();
-        new CheapGasofaBot(cliente, () -> new ServicioPrecios.Estado(catalogo, ""), "cheap_bot")
+        new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""), () -> SIN_CARGADORES, "cheap_bot")
                 .consume(mensaje("\"text\":\"/help\""));
         assertEquals(2, intentos.get());
     }
@@ -209,10 +212,117 @@ class CheapGasofaBotTest {
                     return null;
                 });
         var reloj = java.time.Clock.fixed(java.time.Instant.parse("2026-12-10T11:00:00Z"), java.time.ZoneOffset.UTC);
-        var bot = new CheapGasofaBot(cliente, () -> new ServicioPrecios.Estado(catalogo, ""), "cheap_bot", reloj);
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""), () -> SIN_CARGADORES, "cheap_bot", reloj);
         bot.consume(mensaje("\"location\":{\"latitude\":40,\"longitude\":-3}"));
         // 08:00 en Madrid (UTC+1) son las 07:00 UTC: cuatro horas antes del reloj fijado.
         assertTrue(enviados.getFirst().getText().contains("Precios de hace 4 horas"));
+    }
+
+    /**
+     * Recorre la parte de coches eléctricos: listado de los tres cargadores más cercanos, filtro de
+     * carga rápida (con aviso de radio ampliado), paso entre gasolineras y cargadores con los botones,
+     * búsqueda por lugar (con respaldo en las gasolineras si el lugar no tiene cargadores) y mapa.
+     */
+    @Test void muestraLosCargadoresMasCercanosYPermiteFiltrarCargaRapida() throws Exception {
+        var enviados = new ArrayList<Object>();
+        var cliente = (TelegramClient) Proxy.newProxyInstance(TelegramClient.class.getClassLoader(),
+                new Class<?>[]{TelegramClient.class}, (proxy, metodo, args) -> {
+                    enviados.add(args[0]);
+                    return null;
+                });
+        var catalogo = CatalogoTest.catalogo();
+        var cargadores = CargadoresTest.cargadores();
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""),
+                () -> new ServicioDatos.Estado<>(cargadores, ""), "cheap_bot");
+
+        bot.consume(mensaje("\"text\":\"/cargadores\""));
+        assertTrue(((SendMessage) enviados.getFirst()).getText().contains("3 cargadores eléctricos más cercanos"));
+        enviados.clear();
+        bot.consume(mensaje("\"location\":{\"latitude\":40,\"longitude\":-3}"));
+        var listado = assertInstanceOf(SendMessage.class, enviados.getFirst());
+        String texto = listado.getText();
+        assertTrue(texto.startsWith("🔌 <b>Cargadores eléctricos"));
+        assertTrue(texto.contains("🥇 <b>1. Garaje Lento") && texto.contains("🥉 <b>3. Electrolinera Sur"));
+        assertTrue(texto.contains("he ampliado la búsqueda hasta 30,02 km"), "el tercero está lejos: se avisa");
+        assertTrue(texto.contains("no incluyen precios"));
+        var teclado = ((InlineKeyboardMarkup) listado.getReplyMarkup()).getKeyboard();
+        assertEquals(5, teclado.size(), "filtro, tres mapas y fila de gasolineras");
+        assertEquals("⚡ Solo carga rápida", teclado.getFirst().getFirst().getText());
+        assertEquals(3, teclado.getLast().size());
+        for (var fila : teclado) {
+            for (var boton : fila) assertTrue(boton.getCallbackData().getBytes(StandardCharsets.UTF_8).length <= 64);
+        }
+
+        var pulsacion = pulsacion(teclado.getFirst().getFirst().getCallbackData());
+        enviados.clear();
+        bot.consume(pulsacion);
+        var rapida = assertInstanceOf(EditMessageText.class, enviados.getFirst());
+        assertTrue(rapida.getText().startsWith("⚡ <b>Carga rápida"));
+        assertTrue(rapida.getText().contains("1. Electrolinera Sur") && rapida.getText().contains("2. Hub Autovía"));
+        assertFalse(rapida.getText().contains("Garaje Lento"));
+        assertEquals("🔌 Todos los cargadores", rapida.getReplyMarkup().getKeyboard().getFirst().getFirst().getText());
+        assertTrue(assertInstanceOf(AnswerCallbackQuery.class, enviados.getLast()).getText().contains("carga rápida"));
+
+        // La preferencia se recuerda: la siguiente ubicación vuelve a buscar carga rápida.
+        enviados.clear();
+        bot.consume(mensaje("\"location\":{\"latitude\":40,\"longitude\":-3}"));
+        assertTrue(((SendMessage) enviados.getFirst()).getText().startsWith("⚡ <b>Carga rápida"));
+
+        // Desde el listado de cargadores se vuelve a las gasolineras con la misma búsqueda.
+        pulsacion.getCallbackQuery().setData(rapida.getReplyMarkup().getKeyboard().getLast().getFirst().getCallbackData());
+        enviados.clear();
+        bot.consume(pulsacion);
+        var gasolineras = assertInstanceOf(EditMessageText.class, enviados.getFirst());
+        assertTrue(gasolineras.getText().startsWith("⛽ <b>Gasóleo A"));
+        var filaElectrica = gasolineras.getReplyMarkup().getKeyboard().getLast();
+        assertEquals(java.util.List.of("🔌 Cargadores eléctricos", "⚡ Carga rápida"),
+                filaElectrica.stream().map(b -> b.getText()).toList());
+
+        // Por texto: Ávila tiene cargadores; San José no, y se sitúa con sus gasolineras.
+        enviados.clear();
+        bot.consume(mensaje("\"text\":\"/cargadores Ávila\""));
+        var porLugar = ((SendMessage) enviados.getFirst()).getText();
+        assertTrue(porLugar.contains("Alrededor de «Ávila»") && porLugar.contains("1. Plaza Ávila"));
+        enviados.clear();
+        bot.consume(mensaje("\"text\":\"san jose\""));
+        assertTrue(((SendMessage) enviados.getFirst()).getText().contains("1. Garaje Lento"));
+        enviados.clear();
+        bot.consume(mensaje("\"text\":\"Lugar inventado\""));
+        assertTrue(((SendMessage) enviados.getFirst()).getText().contains("No encuentro ese lugar"));
+
+        enviados.clear();
+        bot.consume(pulsacion("carg:B2"));
+        var lugar = assertInstanceOf(SendVenue.class, enviados.getLast());
+        assertEquals("Hub Autovía", lugar.getTitle());
+        assertEquals(40.54, lugar.getLatitude());
+    }
+
+    /** Si los cargadores aún no se han descargado, se avisa sin afectar a las gasolineras. */
+    @Test void avisaSiLosCargadoresAunNoEstanDisponibles() throws Exception {
+        var enviados = new ArrayList<SendMessage>();
+        var cliente = (TelegramClient) Proxy.newProxyInstance(TelegramClient.class.getClassLoader(),
+                new Class<?>[]{TelegramClient.class}, (proxy, metodo, args) -> {
+                    enviados.add((SendMessage) args[0]);
+                    return null;
+                });
+        var catalogo = CatalogoTest.catalogo();
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""), () -> SIN_CARGADORES, "cheap_bot");
+        bot.consume(mensaje("\"text\":\"/cargarapida 28001\""));
+        assertEquals("⏳ Descargando cargadores", enviados.getFirst().getText());
+        bot.consume(mensaje("\"text\":\"/diesel 05001\""));
+        assertTrue(enviados.getLast().getText().contains("1. Lejos"));
+    }
+
+    /** Pulsación de un botón del usuario 3 sobre un mensaje del chat 3. */
+    private Update pulsacion(String datos) throws Exception {
+        var callback = new CallbackQuery();
+        callback.setId("boton");
+        callback.setFrom(User.builder().id(3L).firstName("Ana").isBot(false).build());
+        callback.setMessage(mensaje("\"text\":\"listado\"").getMessage());
+        callback.setData(datos);
+        var update = new Update();
+        update.setCallbackQuery(callback);
+        return update;
     }
 
     /**
