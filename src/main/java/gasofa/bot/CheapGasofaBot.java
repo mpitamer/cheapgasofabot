@@ -402,10 +402,10 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
                 : "🔌 <b>Cargadores eléctricos · Los más cercanos</b>");
         if (!estado.aviso().isEmpty()) texto.append("\n⚠️ <i>").append(estado.aviso()).append("</i>");
         if (busqueda.latitud() == null && origen != null) {
-            texto.append("\n📍 <i>Alrededor de «").append(Formato.html(busqueda.lugar())).append("»</i>");
+            texto.append("\n<i>Alrededor de «").append(Formato.html(busqueda.lugar())).append("»</i>");
         }
         if (!resultados.isEmpty() && resultados.getLast().distanciaKm() > RADIO_CERCANO_KM) {
-            texto.append("\n📡 <i>Hay pocos puntos cerca: he ampliado la búsqueda hasta ")
+            texto.append("\n<i>Hay pocos puntos cerca: he ampliado la búsqueda hasta ")
                     .append(Formato.km(resultados.getLast().distanciaKm())).append(" para mostrarte ")
                     .append(resultados.size() == 1 ? "esta opción" : resultados.size() + " opciones").append(".</i>");
         }
@@ -424,7 +424,7 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
         texto.append("\n\n📊 <i>Puntos de recarga oficiales (MITERD) · ")
                 .append(datos.fecha().isBlank() ? "fecha desconocida" : datos.fecha()).append("</i>");
         avisoAntiguedad(texto, datos.publicado(), CARGADORES_ANTIGUOS, "Datos");
-        texto.append("\n💡 <i>Los datos oficiales aún no incluyen precios ni disponibilidad: consúltalos en la app del operador.</i>");
+        texto.append("\n<i>Los datos oficiales aún no incluyen precios ni disponibilidad: consúltalos en la app del operador.</i>");
 
         var alternar = new InlineKeyboardRow(modo == Recarga.RAPIDA
                 ? botonModo("🔌 Todos los cargadores", clave, COMANDO_DE.get(Recarga.TODAS))

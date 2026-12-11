@@ -1,5 +1,15 @@
 # Historial de cambios
 
+## 1.2.1 · 11/12/2026
+
+### Puntos de recarga: nombres y fichas más legibles
+
+- Casi la mitad de los sitios oficiales se llaman con un código interno del operador («62031026110006», «MU-Murcia-050», «ES*CAS*3»). Ahora se muestra un nombre legible: el del lugar cuando la dirección empieza por él («Repsol - C. Alto del Retiro…» → «Repsol»), el que acompaña al código o, si no hay otro, el del operador. Con los datos actuales no queda ningún nombre con forma de código.
+- Los nombres de operadores se limpian: sin forma jurídica ni el sufijo «Clientes», y sin mayúsculas sostenidas («ERANOVUM E-MOBILITY, S.L.» → «Eranovum E-Mobility»).
+- La ficha de cada cargador pasa de unos diez iconos a tres (medalla, clase de potencia y dirección). La jerarquía la marca la tipografía: negrita para la clase, la potencia y los conectores; texto normal para puntos y operador; cursiva para horario, pago y entorno. La distancia va junto a la potencia y los conectores, en una sola línea.
+- Las direcciones que ya traen el código postal añaden el municipio si falta y pierden el país final («…, Spain»).
+- Los avisos del listado de cargadores (radio ampliado, lugar buscado, precios) van en cursiva sin iconos. Las gasolineras no cambian.
+
 ## 1.2.0 · 11/12/2026
 
 ### Puntos de recarga para coches eléctricos

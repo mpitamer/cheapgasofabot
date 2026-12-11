@@ -31,11 +31,12 @@ final class Formato {
             Map.entry("domesticA", "Enchufe tipo A"), Map.entry("domesticE", "Enchufe tipo E"),
             Map.entry("domesticL", "Enchufe tipo L"));
     private static final Map<String, String> PAGOS = Map.of(
-            "apps", "App", "rfid", "Tarjeta RFID", "creditCard", "Tarjeta bancaria",
-            "debitCard", "Tarjeta bancaria", "nfc", "Pago móvil (NFC)", "pinpad", "Teclado PIN");
+            "apps", "app", "rfid", "tarjeta RFID", "creditCard", "tarjeta bancaria",
+            "debitCard", "tarjeta bancaria", "nfc", "móvil (NFC)", "pinpad", "teclado PIN");
     private static final Map<String, String> SITIOS = Map.of(
-            "openSpace", "Aparcamiento al aire libre", "onstreet", "En la calle",
-            "inBuilding", "Aparcamiento cubierto");
+            "openSpace", "Al aire libre", "onstreet", "En la calle", "inBuilding", "En aparcamiento cubierto");
+    /** País que algunos operadores añaden al final de la dirección («…, 28033 Madrid, Spain»). */
+    private static final Pattern PAIS_FINAL = Pattern.compile("[,\\s]+(Spain|España|ESP)$", Pattern.CASE_INSENSITIVE);
     private static final Map<String, String> SERVICIOS = Map.ofEntries(
             Map.entry("cafe", "cafetería"), Map.entry("restaurant", "restaurante"),
             Map.entry("foodShopping", "supermercado"), Map.entry("shop", "tienda"),
@@ -87,38 +88,66 @@ final class Formato {
 
     /**
      * Compone el resumen de un punto de recarga con lo que más importa a quien conduce un coche
-     * eléctrico: potencia y tipo de carga, distancia, conectores (con su potencia y si hay que llevar
-     * cable), número de puntos, operador, dirección, horario, formas de pago y qué hay alrededor para
-     * esperar mientras carga. Empieza dentro de la etiqueta {@code <b>} que abre el número de posición.
+     * eléctrico. Empieza dentro de la etiqueta {@code <b>} que abre el número de posición.
+     *
+     * <p>Para que tres fichas seguidas se lean de un vistazo, la jerarquía la marca la tipografía y
+     * no los iconos: solo se usa el icono de la clase de potencia (lo primero que se busca) y el de
+     * la dirección (igual que en las gasolineras). Los datos clave van en negrita, los secundarios
+     * en texto normal y los complementarios en cursiva:
+     * <pre>
+     * 🥇 1. Repsol                                      ← nombre (negrita)
+     * ⚡ Rápida · 50 kW · a 3,24 km                     ← clase y potencia (negrita), distancia
+     * CCS2 1 × 50 kW · CHAdeMO 1 × 50 kW · Tipo 2 …     ← conectores (nombre en negrita)
+     * 3 puntos de carga · Endesa X Way                  ← capacidad y operador
+     * 📍 C. Alto del Retiro, Sn, 28051 Madrid           ← dirección
+     * Horario · L-V 09:00-21:30 · S-D cerrado           ← horario (cursiva)
+     * Pago con app o tarjeta RFID · Al aire libre       ← pago y entorno (cursiva)
+     * </pre>
      */
     static String fichaCargador(Cargadores.Resultado resultado) {
         var p = resultado.punto();
-        var texto = new StringBuilder(html(nombreVisible(p))).append("</b>\n")
-                .append(clasePotencia(p.potenciaMaxKw()));
-        if (Double.isFinite(resultado.distanciaKm())) {
-            texto.append("\n📏 ").append(km(resultado.distanciaKm())).append(" en línea recta");
+        var texto = new StringBuilder(html(nombreVisible(p))).append("</b>\n").append(clasePotencia(p.potenciaMaxKw()));
+        if (Double.isFinite(resultado.distanciaKm())) texto.append(" · a ").append(km(resultado.distanciaKm()));
+        var conectores = conectores(p.conectores());
+        if (!conectores.isEmpty()) texto.append("\n").append(String.join(" · ", conectores));
+        texto.append("\n").append(p.puntos()).append(p.puntos() == 1 ? " punto de carga" : " puntos de carga");
+        if (!p.operador().isBlank() && !p.operador().equalsIgnoreCase(p.nombre())) {
+            texto.append(" · ").append(html(p.operador()));
         }
-        for (var linea : conectores(p.conectores())) texto.append("\n🔌 ").append(linea);
-        texto.append("\n🔢 ").append(p.puntos()).append(p.puntos() == 1 ? " punto de carga" : " puntos de carga");
-        if (!p.operador().isBlank() && !p.operador().equals(p.nombre())) {
-            texto.append("\n🏢 ").append(html(p.operador()));
+        String direccion = direccion(p);
+        if (!direccion.isBlank()) texto.append("\n📍 ").append(html(direccion));
+        String horario = horario(p.horario());
+        if (!horario.isBlank()) {
+            texto.append("\n<i>").append(horario.endsWith("todos los días") && horario.startsWith("24 h")
+                    ? "Abierto 24 h todos los días" : "Horario · " + html(horario)).append("</i>");
         }
+        var extra = new ArrayList<String>(2);
+        String pagos = pagos(p.pagos());
+        if (!pagos.isBlank()) extra.add("Pago con " + pagos);
+        String entorno = entorno(p.tipoSitio(), p.servicios());
+        if (!entorno.isBlank()) extra.add(entorno);
+        if (!extra.isEmpty()) texto.append("\n<i>").append(String.join(" · ", extra)).append("</i>");
+        return texto.toString();
+    }
+
+    /**
+     * Dirección completa sin repeticiones: añade código postal, municipio y provincia salvo que la
+     * dirección ya los incluya, y quita el país que algunos operadores añaden al final.
+     */
+    private static String direccion(PuntoRecarga p) {
+        String calle = PAIS_FINAL.matcher(p.direccion().strip()).replaceAll("");
         String lugar = String.join(" ", p.cp(), p.municipio()).strip();
         if (!p.provincia().isBlank() && !p.provincia().equalsIgnoreCase(p.municipio())) {
             lugar += lugar.isEmpty() ? p.provincia() : " (" + p.provincia() + ")";
         }
-        // Algunas direcciones ya incluyen el código postal y el municipio: no se repiten.
-        boolean incluyeLugar = !p.cp().isBlank() && p.direccion().contains(p.cp());
-        String direccion = p.direccion().isBlank() ? lugar
-                : lugar.isBlank() || incluyeLugar ? p.direccion() : p.direccion() + " · " + lugar;
-        if (!direccion.isBlank()) texto.append("\n📍 ").append(html(direccion));
-        String horario = horario(p.horario());
-        if (!horario.isBlank()) texto.append("\n🕒 ").append(html(horario));
-        String pagos = pagos(p.pagos());
-        if (!pagos.isBlank()) texto.append("\n💳 ").append(pagos);
-        String entorno = entorno(p.tipoSitio(), p.servicios());
-        if (!entorno.isBlank()) texto.append("\n").append(entorno);
-        return texto.toString();
+        if (calle.isBlank()) return lugar;
+        if (!p.cp().isBlank() && calle.contains(p.cp())) {
+            // Ya trae el código postal; se añade el municipio si falta («…, Sn, 28051» → «…, 28051 Madrid»).
+            boolean conMunicipio = p.municipio().isBlank()
+                    || calle.toLowerCase(Locale.ROOT).contains(p.municipio().toLowerCase(Locale.ROOT));
+            return conMunicipio ? calle : calle + " " + p.municipio();
+        }
+        return lugar.isBlank() ? calle : calle + ", " + lugar;
     }
 
     /** Título legible para el listado y el mapa. */
@@ -127,23 +156,23 @@ final class Formato {
     }
 
     /**
-     * Potencia máxima con su categoría, para saber de un vistazo cuánto tardará la carga:
-     * lenta (menos de 22 kW, horas), semirrápida (22–49 kW), rápida (50–149 kW, en torno a media
-     * hora) y ultrarrápida (150 kW o más).
+     * Clase de carga y potencia máxima, para saber de un vistazo cuánto tardará: lenta (menos de
+     * 22 kW, horas), semirrápida (22–49 kW), rápida (50–149 kW, en torno a media hora) y
+     * ultrarrápida (150 kW o más). Ejemplo: «⚡ <b>Rápida · 50 kW</b>».
      */
     static String clasePotencia(double kw) {
         if (kw <= 0) return "🔌 <b>Potencia no indicada</b>";
-        String categoria;
-        if (kw < 22) categoria = "🐢 <b>Hasta %s · carga lenta</b>";
-        else if (kw < Recarga.POTENCIA_RAPIDA_KW) categoria = "🔋 <b>Hasta %s · carga semirrápida</b>";
-        else if (kw < 150) categoria = "⚡ <b>Hasta %s · carga rápida</b>";
-        else categoria = "🚀 <b>Hasta %s · carga ultrarrápida</b>";
-        return categoria.formatted(kilovatios(kw));
+        String clase;
+        if (kw < 22) clase = "🐢 <b>Lenta · %s</b>";
+        else if (kw < Recarga.POTENCIA_RAPIDA_KW) clase = "🔋 <b>Semirrápida · %s</b>";
+        else if (kw < 150) clase = "⚡ <b>Rápida · %s</b>";
+        else clase = "🚀 <b>Ultrarrápida · %s</b>";
+        return clase.formatted(kilovatios(kw));
     }
 
     /**
      * Agrupa los conectores iguales y los ordena de más a menos potencia, por ejemplo
-     * «CCS2 ×2 · 150 kW» o «Tipo 2 ×4 · 22 kW · trae tu cable».
+     * «<b>CCS2</b> 2 × 150 kW» o «<b>Tipo 2</b> 4 × 22 kW <i>(lleva tu cable)</i>».
      */
     static List<String> conectores(List<PuntoRecarga.Conector> conectores) {
         record Grupo(String nombre, double kw, boolean conCable) {}
@@ -161,33 +190,30 @@ final class Formato {
                 lineas.add("y " + (grupos.size() - MAX_LINEAS_CONECTOR) + " tipos más");
                 break;
             }
-            var linea = new StringBuilder(html(g.nombre())).append(" ×").append(cuenta.get(g));
-            if (g.kw() > 0) linea.append(" · ").append(kilovatios(g.kw()));
-            if (!g.conCable()) linea.append(" · <i>trae tu cable</i>");
+            var linea = new StringBuilder("<b>").append(html(g.nombre())).append("</b> ").append(cuenta.get(g));
+            if (g.kw() > 0) linea.append(" × ").append(kilovatios(g.kw()));
+            if (!g.conCable()) linea.append(" <i>(lleva tu cable)</i>");
             lineas.add(linea.toString());
         }
         return lineas;
     }
 
-    /** Formas de pago legibles y sin repetir («App · Tarjeta RFID · Tarjeta bancaria»). */
+    /** Formas de pago legibles y sin repetir, en una frase: «app, tarjeta RFID o tarjeta bancaria». */
     static String pagos(Set<String> codigos) {
-        var nombres = new LinkedHashSet<String>();
-        for (var c : codigos) nombres.add(PAGOS.getOrDefault(c, c));
-        return String.join(" · ", nombres);
+        var nombres = new ArrayList<String>(new LinkedHashSet<>(codigos.stream().map(c -> PAGOS.getOrDefault(c, c)).toList()));
+        if (nombres.size() <= 1) return String.join("", nombres);
+        return String.join(", ", nombres.subList(0, nombres.size() - 1)) + " o " + nombres.getLast();
     }
 
-    /** Tipo de emplazamiento y servicios cercanos («🅿️ Aparcamiento cubierto · ☕ Junto a: cafetería»). */
+    /** Tipo de emplazamiento y servicios cercanos: «Al aire libre, junto a cafetería y tienda». */
     static String entorno(String tipoSitio, List<String> servicios) {
-        var partes = new ArrayList<String>();
-        String sitio = SITIOS.get(tipoSitio);
-        if (sitio != null) partes.add("🅿️ " + sitio);
-        var cerca = new LinkedHashSet<String>();
-        for (var s : servicios) {
-            String nombre = SERVICIOS.get(s);
-            if (nombre != null) cerca.add(nombre);
-        }
-        if (!cerca.isEmpty()) partes.add("☕ Junto a: " + String.join(", ", cerca));
-        return String.join(" · ", partes);
+        String sitio = SITIOS.getOrDefault(tipoSitio, "");
+        var cerca = new ArrayList<String>(new LinkedHashSet<>(servicios.stream()
+                .map(SERVICIOS::get).filter(Objects::nonNull).toList()));
+        String junto = cerca.isEmpty() ? "" : "junto a " + (cerca.size() == 1 ? cerca.getFirst()
+                : String.join(", ", cerca.subList(0, cerca.size() - 1)) + " y " + cerca.getLast());
+        if (sitio.isEmpty()) return junto.isEmpty() ? "" : "J" + junto.substring(1);
+        return junto.isEmpty() ? sitio : sitio + ", " + junto;
     }
 
     /**
