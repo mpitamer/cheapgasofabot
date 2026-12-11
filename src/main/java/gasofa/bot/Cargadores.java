@@ -3,6 +3,7 @@ package gasofa.bot;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -123,7 +124,7 @@ final class Cargadores implements ServicioDatos.Datos {
                         pila.push(nombre);
                     }
                     case "publicationTime" -> publicado = instante(xml.getElementText());
-                    case "value", "label", "postcode", "latitude", "longitude", "typeOfSite",
+                    case "value", "label", "postcode", "latitude", "longitude", "typeOfSite", "lastUpdated",
                          "authenticationAndIdentificationMethods", "connectorType", "chargingMode",
                          "connectorFormat", "maxPowerAtSocket", "serviceFacilityType", "type" -> {
                         // Elementos hoja: se lee su texto, lo que consume también su cierre.
@@ -138,7 +139,7 @@ final class Cargadores implements ServicioDatos.Datos {
                     if (sitio != null) sitio.conectores.add(conector.construir());
                     conector = null;
                 } else if (nombre.equals("energyInfrastructureSite") && sitio != null) {
-                    var punto = sitio.construir();
+                    var punto = sitio.construir(publicado);
                     if (punto != null) puntos.add(punto);
                     sitio = null;
                 }
@@ -161,19 +162,23 @@ final class Cargadores implements ServicioDatos.Datos {
             case "label" -> {
                 if (antecesor(pila, 0).equals("operatingHours")) sitio.horario = texto;
             }
+            case "lastUpdated" -> {
+                if (antecesor(pila, 0).equals("energyInfrastructureSite")) sitio.actualizado = instante(texto);
+            }
             case "postcode" -> sitio.cp = texto;
             case "latitude" -> sitio.latitud = numero(texto);
             case "longitude" -> sitio.longitud = numero(texto);
-            case "typeOfSite" -> sitio.tipoSitio = texto;
-            case "authenticationAndIdentificationMethods" -> sitio.pagos.add(texto);
-            case "serviceFacilityType" -> sitio.servicios.add(texto);
+            // Los textos que se repiten en miles de sitios se comparten en memoria (intern).
+            case "typeOfSite" -> sitio.tipoSitio = texto.intern();
+            case "authenticationAndIdentificationMethods" -> sitio.pagos.add(texto.intern());
+            case "serviceFacilityType" -> sitio.servicios.add(texto.intern());
             case "type" -> {
-                if (antecesor(pila, 0).equals("associatedFacility")) sitio.servicios.add(texto);
+                if (antecesor(pila, 0).equals("associatedFacility")) sitio.servicios.add(texto.intern());
             }
             default -> {
                 if (conector == null) return;
                 switch (nombre) {
-                    case "connectorType" -> conector.tipo = texto;
+                    case "connectorType" -> conector.tipo = texto.intern();
                     case "chargingMode" -> conector.modo = texto;
                     case "connectorFormat" -> conector.formato = texto;
                     case "maxPowerAtSocket" -> conector.vatios = numero(texto);
@@ -219,6 +224,7 @@ final class Cargadores implements ServicioDatos.Datos {
         String tipoSitio = "";
         double latitud = Double.NaN;
         double longitud = Double.NaN;
+        Instant actualizado;
         int puntos;
         final List<PuntoRecarga.Conector> conectores = new ArrayList<>();
         final Set<String> pagos = new LinkedHashSet<>();
@@ -243,9 +249,12 @@ final class Cargadores implements ServicioDatos.Datos {
 
         /**
          * Valida y crea el punto. Descarta sitios sin coordenadas válidas o sin conectores. Repone
-         * el cero inicial de los códigos postales que la fuente publica como número (7011 → 07011).
+         * el cero inicial de los códigos postales que la fuente publica como número (7011 → 07011),
+         * resume el horario y calcula el {@link Margen}.
+         * @param publicado fecha de publicación del conjunto, referencia para saber si el registro
+         *                  es reciente (así el resultado no depende del reloj del equipo)
          */
-        PuntoRecarga construir() {
+        PuntoRecarga construir(Instant publicado) {
             if (!Geo.validas(latitud, longitud) || (latitud == 0 && longitud == 0) || conectores.isEmpty()) {
                 return null;
             }
@@ -256,11 +265,17 @@ final class Cargadores implements ServicioDatos.Datos {
                     : id;
             double maxima = 0;
             for (var c : conectores) maxima = Math.max(maxima, c.potenciaKw());
-            String empresa = empresa(operador);
+            String empresa = empresa(operador).intern();
             var legible = nombreLegible(nombre, direccion, empresa);
-            return new PuntoRecarga(identificador, legible[0], empresa, legible[1],
-                    municipio, provincia, codigo, horario, latitud, longitud, Math.max(puntos, 1), conectores,
-                    pagos, tipoSitio, servicios, maxima);
+            String resumen = resumirHorario(horario);
+            int capacidad = Math.max(puntos, 1);
+            boolean reciente = actualizado != null && publicado != null
+                    && Duration.between(actualizado, publicado).compareTo(Margen.REGISTRO_RECIENTE) <= 0;
+            var margen = Margen.de(capacidad, pagos.contains("creditCard") || pagos.contains("debitCard"),
+                    resumen.equals(ABIERTO_SIEMPRE), reciente);
+            return new PuntoRecarga(identificador, legible[0], empresa, legible[1], municipio.intern(),
+                    provincia.intern(), codigo, resumen, latitud, longitud, capacidad, conectores,
+                    pagos, tipoSitio, servicios, maxima, actualizado, reciente, margen);
         }
     }
 
@@ -333,6 +348,62 @@ final class Cargadores implements ServicioDatos.Datos {
             primera = false;
         }
         return resultado.toString();
+    }
+
+    /** Resumen del horario de un sitio que abre siempre. */
+    static final String ABIERTO_SIEMPRE = "24 h todos los días";
+    /** Día y horario tal como los publica la fuente: «Lunes (08:30 - 17:30)». */
+    private static final Pattern DIA_HORARIO = Pattern.compile(
+            "(Lunes|Martes|Mi[eé]rcoles|Jueves|Viernes|S[aá]bado|Domingo)\\s*\\((\\d{1,2}:\\d{2})\\s*-\\s*(\\d{1,2}:\\d{2})\\)");
+    private static final String[] INICIALES = {"L", "M", "X", "J", "V", "S", "D"};
+    private static final String CERRADO = "cerrado";
+
+    /**
+     * Resume el horario de la fuente, que llega con los días desordenados («Miercoles (00:00 - 23:59)
+     * Lunes (00:00 - 23:59)…»): ordena los días, agrupa los consecutivos con el mismo horario y usa
+     * «24 h» para el día completo. Ejemplos: «24 h todos los días», «L-V 08:30-17:30 · S-D 24 h».
+     *
+     * <p>La fuente usa «00:00 - 00:00» de dos formas: en todos los días a la vez (sin horario
+     * informado) y en algunos días de sitios que abren otros días (cerrado). En el primer caso se
+     * devuelve vacío, para no afirmar nada dudoso; en el segundo se indica «cerrado». Un texto sin
+     * el formato esperado se devuelve tal cual, y un resumen ya hecho no cambia.
+     */
+    static String resumirHorario(String texto) {
+        var porDia = new String[7];
+        var m = DIA_HORARIO.matcher(texto);
+        boolean alguno = false;
+        while (m.find()) {
+            int dia = switch (m.group(1).charAt(0)) {
+                case 'L' -> 0;
+                case 'M' -> m.group(1).startsWith("Ma") ? 1 : 2;
+                case 'J' -> 3;
+                case 'V' -> 4;
+                case 'S' -> 5;
+                default -> 6;
+            };
+            String inicio = m.group(2).length() == 4 ? "0" + m.group(2) : m.group(2);
+            String fin = m.group(3).length() == 4 ? "0" + m.group(3) : m.group(3);
+            if (inicio.equals("00:00") && (fin.equals("23:59") || fin.equals("24:00"))) porDia[dia] = "24 h";
+            else if (inicio.equals(fin)) porDia[dia] = CERRADO;
+            else porDia[dia] = inicio + "-" + fin;
+            alguno = true;
+        }
+        if (!alguno) return texto.strip();
+        if (Arrays.stream(porDia).allMatch(h -> h != null && h.equals(porDia[0]))) {
+            return porDia[0].equals(CERRADO) ? "" : porDia[0].equals("24 h") ? ABIERTO_SIEMPRE : porDia[0] + " todos los días";
+        }
+        var grupos = new ArrayList<String>();
+        for (int i = 0; i < 7; ) {
+            if (porDia[i] == null) {
+                i++;
+                continue;
+            }
+            int j = i;
+            while (j + 1 < 7 && porDia[i].equals(porDia[j + 1])) j++;
+            grupos.add((i == j ? INICIALES[i] : INICIALES[i] + "-" + INICIALES[j]) + " " + porDia[i]);
+            i = j + 1;
+        }
+        return String.join(" · ", grupos).intern();
     }
 
     /** Datos de un conector mientras se lee. */

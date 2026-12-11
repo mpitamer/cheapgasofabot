@@ -108,8 +108,9 @@ class ServicioDatosTest {
     }
 
     /**
-     * La fuente de puntos de recarga usa el mismo servicio: pide XML, publica los datos y rechaza
-     * una descarga con menos de la mitad de puntos que la vigente.
+     * La fuente de puntos de recarga usa el mismo servicio: pide XML comprimido, guarda la copia
+     * comprimida y la lee al arrancar, publica los datos y rechaza una descarga con menos de la
+     * mitad de puntos que la vigente.
      */
     @Test void descargaYValidaLosPuntosDeRecarga() throws Exception {
         var cuerpo = new AtomicReference<String>();
@@ -118,13 +119,22 @@ class ServicioDatosTest {
         servidor.createContext("/", intercambio -> {
             aceptado.set(intercambio.getRequestHeaders().getFirst("Accept"));
             byte[] bytes = cuerpo.get().getBytes(StandardCharsets.UTF_8);
+            // Como el Punto de Acceso Nacional, responde comprimido si se le pide.
+            if ("gzip".equals(intercambio.getRequestHeaders().getFirst("Accept-Encoding"))) {
+                var comprimido = new java.io.ByteArrayOutputStream();
+                try (var salida = new java.util.zip.GZIPOutputStream(comprimido)) {
+                    salida.write(bytes);
+                }
+                bytes = comprimido.toByteArray();
+                intercambio.getResponseHeaders().set("Content-Encoding", "gzip");
+            }
             try (intercambio) {
                 intercambio.sendResponseHeaders(200, bytes.length);
                 intercambio.getResponseBody().write(bytes);
             }
         });
         servidor.start();
-        var ruta = carpeta.resolve("electrolineras.xml");
+        var ruta = carpeta.resolve("electrolineras.xml.gz");
         try (var servicio = ServicioDatos.cargadores(ruta, URI.create("http://127.0.0.1:" + servidor.getAddress().getPort()))) {
             assertNull(servicio.actual().datos());
             assertTrue(servicio.actual().aviso().contains("puntos de recarga"));
@@ -133,6 +143,11 @@ class ServicioDatosTest {
             assertEquals("application/xml", aceptado.get());
             assertEquals(4, servicio.actual().datos().tamano());
             assertTrue(Files.isRegularFile(ruta));
+            assertEquals(0x1f, Files.readAllBytes(ruta)[0] & 0xff, "la copia se guarda comprimida, tal como llega");
+            try (var reinicio = ServicioDatos.cargadores(ruta, URI.create("http://127.0.0.1:1"))) {
+                reinicio.cargarCopia();
+                assertEquals(4, reinicio.actual().datos().tamano(), "y se lee al arrancar");
+            }
 
             cuerpo.set(CargadoresTest.xml("2026-12-12T13:00:00+01:00", sitios(1)));
             assertFalse(servicio.refrescar(), "un punto de cuatro es una descarga incompleta");

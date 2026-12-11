@@ -58,6 +58,6 @@ Requiere un JDK con `jlink` en este equipo (lo busca en `JAVA_HOME` o en `C:\Pro
 | --- | --- |
 | Java indica que la versión del archivo de clase es incompatible | Ejecuta el JAR con el mismo JDK 27 que usaste para compilar. |
 | El bot pide el token aunque el archivo existe | Comprueba el directorio desde el que has arrancado el proceso. El archivo se resuelve respecto a ese directorio. |
-| El catálogo o los cargadores no están disponibles | Revisa el acceso al Ministerio y a `nap.dgt.es`, y los permisos de escritura para `descarga.json` y `electrolineras.xml`. Tras un fallo, el proceso reintenta a los 1, 2, 4 y 8 minutos y mientras tanto sirve la última copia válida. |
+| El catálogo o los cargadores no están disponibles | Revisa el acceso al Ministerio y a `nap.dgt.es`, y los permisos de escritura para `descarga.json` y `electrolineras.xml.gz`. Tras un fallo, el proceso reintenta a los 1, 2, 4 y 8 minutos y mientras tanto sirve la última copia válida. |
 | Telegram indica un conflicto al recibir actualizaciones | Comprueba si otra instancia está utilizando el mismo token. |
 | `Unable to establish loopback connection` al arrancar o en `ServicioDatosTest` (Windows) | La carpeta temporal usa un nombre corto (`NOMBRE~1`). Arranca con `.\iniciar-bot.ps1`, o añade `-Djdk.net.unixdomain.tmpdir=<ruta corta>` a `java`; para las pruebas, `-DargLine=-Djdk.net.unixdomain.tmpdir=<ruta corta>` a Maven. |

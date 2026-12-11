@@ -1,5 +1,26 @@
 # Historial de cambios
 
+## 1.3.0 · 11/12/2026
+
+### Margen de cada punto de recarga
+
+- Cada ficha muestra un indicador de margen (●●● alto, ●●○ medio, ●○○ bajo) para ayudar a elegir entre opciones cercanas. Se calcula con los datos oficiales: número de puntos de carga (la señal de más peso), pago con tarjeta bancaria, apertura 24 h y que el operador haya revisado el registro en los últimos 24 meses. No mide averías ni disponibilidad en tiempo real, que aún no se publican como datos abiertos.
+- Si el registro lleva más de dos años sin revisar, la línea final de la ficha lo indica («sin revisar desde 2023»).
+- La ayuda (`/help`) explica qué significa el margen.
+
+### Rendimiento
+
+- Las descargas piden el contenido comprimido con gzip. El Punto de Acceso Nacional lo admite: los puntos de recarga pasan de unos 85 MB a menos de 3 MB por descarga y en disco (`electrolineras.xml.gz`, antes `electrolineras.xml`). El servicio del Ministerio no comprime y se sigue descargando igual.
+- El horario de cada punto se resume una sola vez al leer los datos, no en cada respuesta.
+- Los textos que se repiten en miles de puntos (operadores, municipios, tipos de conector…) se comparten en memoria: los puntos de recarga ocupan unos 15 MB en lugar de 19.
+
+### Código
+
+- Nueva clase `Margen`. `PuntoRecarga` guarda la fecha de actualización del registro, si es reciente y su margen.
+- El resumen de horarios pasa de `Formato` a `Cargadores` (`resumirHorario`), porque forma parte de la interpretación de los datos.
+- `ServicioDatos.abrir` lee las copias comprimidas o sin comprimir, reconociéndolas por su contenido.
+- 21 pruebas: se añaden el cálculo del margen y la descarga comprimida con su lectura al arrancar.
+
 ## 1.2.1 · 11/12/2026
 
 ### Puntos de recarga: nombres y fichas más legibles

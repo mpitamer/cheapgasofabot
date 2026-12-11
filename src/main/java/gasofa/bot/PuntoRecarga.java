@@ -1,5 +1,6 @@
 package gasofa.bot;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -18,7 +19,8 @@ import java.util.Set;
  * @param municipio municipio
  * @param provincia provincia
  * @param cp código postal de cinco cifras (o vacío)
- * @param horario horario tal como lo publica la fuente
+ * @param horario horario resumido («24 h todos los días», «L-V 09:00-21:30 · S-D cerrado»), o
+ *                vacío si no está informado
  * @param latitud latitud en grados
  * @param longitud longitud en grados
  * @param puntos número de puntos de carga (vehículos que pueden cargar a la vez)
@@ -27,12 +29,17 @@ import java.util.Set;
  * @param tipoSitio tipo de emplazamiento (openSpace, onstreet, inBuilding…), o vacío
  * @param servicios servicios cercanos o instalaciones asociadas (cafe, restaurant, parkingSite…)
  * @param potenciaMaxKw potencia máxima de cualquiera de sus conectores, en kW
+ * @param actualizado última actualización del registro por el operador, o null si no consta
+ * @param registroReciente si esa actualización entra en el plazo de {@link Margen#REGISTRO_RECIENTE}
+ *                         respecto a la publicación del conjunto
+ * @param margen margen de confianza calculado con los datos oficiales
  * @author Moisés Pita Merino
  */
 record PuntoRecarga(String id, String nombre, String operador, String direccion, String municipio,
                     String provincia, String cp, String horario, double latitud, double longitud,
                     int puntos, List<Conector> conectores, Set<String> pagos, String tipoSitio,
-                    List<String> servicios, double potenciaMaxKw) {
+                    List<String> servicios, double potenciaMaxKw, Instant actualizado, boolean registroReciente,
+                    Margen margen) {
 
     /**
      * Conector de un punto de carga.

@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 /**
  * Presentación de los mensajes del bot en el modo HTML de Telegram: fichas de gasolineras y de
  * puntos de recarga, y traducción a lenguaje claro de los códigos de la fuente oficial (conectores,
- * formas de pago, tipo de emplazamiento, horarios…).
+ * formas de pago, tipo de emplazamiento…).
  *
  * <p>Separar la presentación de la lógica conversacional ({@link CheapGasofaBot}) permite cambiar
  * el aspecto de los mensajes sin tocar el flujo, y probar cada parte por separado.
@@ -17,6 +17,8 @@ import java.util.regex.Pattern;
  */
 final class Formato {
     private static final Locale ESPANOL = Locale.forLanguageTag("es-ES");
+    /** Zona para mostrar el año de actualización de un registro. */
+    private static final java.time.ZoneId MADRID = java.time.ZoneId.of("Europe/Madrid");
     /** Medallas para las tres primeras posiciones de cada listado. */
     static final String[] MEDALLAS = {"🥇", "🥈", "🥉"};
     /** Tipos de conector distintos que se detallan por punto; el resto se resume. */
@@ -44,12 +46,6 @@ final class Formato {
             Map.entry("petrolStation", "gasolinera"), Map.entry("bikeSharing", "bici compartida"),
             Map.entry("parkingSite", "aparcamiento"), Map.entry("publicTransportHub", "intercambiador de transporte"),
             Map.entry("trainStation", "estación de tren"), Map.entry("airport", "aeropuerto"));
-
-    /** Día y horario tal como los publica la fuente: «Lunes (08:30 - 17:30)». */
-    private static final Pattern DIA_HORARIO = Pattern.compile(
-            "(Lunes|Martes|Mi[eé]rcoles|Jueves|Viernes|S[aá]bado|Domingo)\\s*\\((\\d{1,2}:\\d{2})\\s*-\\s*(\\d{1,2}:\\d{2})\\)");
-    private static final String[] INICIALES = {"L", "M", "X", "J", "V", "S", "D"};
-    private static final String CERRADO = "cerrado";
 
     private Formato() {}
 
@@ -98,11 +94,13 @@ final class Formato {
      * 🥇 1. Repsol                                      ← nombre (negrita)
      * ⚡ Rápida · 50 kW · a 3,24 km                     ← clase y potencia (negrita), distancia
      * CCS2 1 × 50 kW · CHAdeMO 1 × 50 kW · Tipo 2 …     ← conectores (nombre en negrita)
-     * 3 puntos de carga · Endesa X Way                  ← capacidad y operador
+     * ●●○ Margen medio · 3 puntos de carga · Endesa X Way   ← margen, capacidad y operador
      * 📍 C. Alto del Retiro, Sn, 28051 Madrid           ← dirección
      * Horario · L-V 09:00-21:30 · S-D cerrado           ← horario (cursiva)
-     * Pago con app o tarjeta RFID · Al aire libre       ← pago y entorno (cursiva)
+     * Pago con app o tarjeta RFID · Al aire libre       ← pago, entorno y, si el registro es
+     *                                                     antiguo, «sin revisar desde 2023» (cursiva)
      * </pre>
+     * El indicador de {@link Margen} usa círculos tipográficos, no emojis, para no recargar la ficha.
      */
     static String fichaCargador(Cargadores.Resultado resultado) {
         var p = resultado.punto();
@@ -110,15 +108,16 @@ final class Formato {
         if (Double.isFinite(resultado.distanciaKm())) texto.append(" · a ").append(km(resultado.distanciaKm()));
         var conectores = conectores(p.conectores());
         if (!conectores.isEmpty()) texto.append("\n").append(String.join(" · ", conectores));
-        texto.append("\n").append(p.puntos()).append(p.puntos() == 1 ? " punto de carga" : " puntos de carga");
+        texto.append("\n").append(p.margen().puntos).append(' ').append(p.margen().etiqueta).append(" · ")
+                .append(p.puntos()).append(p.puntos() == 1 ? " punto de carga" : " puntos de carga");
         if (!p.operador().isBlank() && !p.operador().equalsIgnoreCase(p.nombre())) {
             texto.append(" · ").append(html(p.operador()));
         }
         String direccion = direccion(p);
         if (!direccion.isBlank()) texto.append("\n📍 ").append(html(direccion));
-        String horario = horario(p.horario());
+        String horario = p.horario();
         if (!horario.isBlank()) {
-            texto.append("\n<i>").append(horario.endsWith("todos los días") && horario.startsWith("24 h")
+            texto.append("\n<i>").append(horario.equals(Cargadores.ABIERTO_SIEMPRE)
                     ? "Abierto 24 h todos los días" : "Horario · " + html(horario)).append("</i>");
         }
         var extra = new ArrayList<String>(2);
@@ -126,6 +125,10 @@ final class Formato {
         if (!pagos.isBlank()) extra.add("Pago con " + pagos);
         String entorno = entorno(p.tipoSitio(), p.servicios());
         if (!entorno.isBlank()) extra.add(entorno);
+        // Un registro antiguo explica un margen más bajo; va en la misma línea para no alargar la ficha.
+        if (p.actualizado() != null && !p.registroReciente()) {
+            extra.add("sin revisar desde " + p.actualizado().atZone(MADRID).getYear());
+        }
         if (!extra.isEmpty()) texto.append("\n<i>").append(String.join(" · ", extra)).append("</i>");
         return texto.toString();
     }
@@ -214,54 +217,6 @@ final class Formato {
                 : String.join(", ", cerca.subList(0, cerca.size() - 1)) + " y " + cerca.getLast());
         if (sitio.isEmpty()) return junto.isEmpty() ? "" : "J" + junto.substring(1);
         return junto.isEmpty() ? sitio : sitio + ", " + junto;
-    }
-
-    /**
-     * Resume el horario de la fuente, que llega con los días desordenados («Miercoles (00:00 - 23:59)
-     * Lunes (00:00 - 23:59)…»): ordena los días, agrupa los consecutivos con el mismo horario y usa
-     * «24 h» para el día completo. Ejemplos: «24 h todos los días», «L-V 08:30-17:30 · S-D 24 h».
-     *
-     * <p>La fuente usa «00:00 - 00:00» de dos formas: en todos los días a la vez (sin horario
-     * informado) y en algunos días de sitios que abren otros días (cerrado). En el primer caso no se
-     * muestra horario, para no afirmar nada dudoso; en el segundo se indica «cerrado».
-     * Si el texto no tiene el formato esperado se devuelve tal cual.
-     */
-    static String horario(String texto) {
-        var porDia = new String[7];
-        var m = DIA_HORARIO.matcher(texto);
-        boolean alguno = false;
-        while (m.find()) {
-            int dia = switch (m.group(1).charAt(0)) {
-                case 'L' -> 0;
-                case 'M' -> m.group(1).startsWith("Ma") ? 1 : 2;
-                case 'J' -> 3;
-                case 'V' -> 4;
-                case 'S' -> 5;
-                default -> 6;
-            };
-            String inicio = m.group(2).length() == 4 ? "0" + m.group(2) : m.group(2);
-            String fin = m.group(3).length() == 4 ? "0" + m.group(3) : m.group(3);
-            if (inicio.equals("00:00") && (fin.equals("23:59") || fin.equals("24:00"))) porDia[dia] = "24 h";
-            else if (inicio.equals(fin)) porDia[dia] = CERRADO;
-            else porDia[dia] = inicio + "-" + fin;
-            alguno = true;
-        }
-        if (!alguno) return texto.strip();
-        if (Arrays.stream(porDia).allMatch(h -> h != null && h.equals(porDia[0]))) {
-            return porDia[0].equals(CERRADO) ? "" : porDia[0] + " todos los días";
-        }
-        var grupos = new ArrayList<String>();
-        for (int i = 0; i < 7; ) {
-            if (porDia[i] == null) {
-                i++;
-                continue;
-            }
-            int j = i;
-            while (j + 1 < 7 && porDia[i].equals(porDia[j + 1])) j++;
-            grupos.add((i == j ? INICIALES[i] : INICIALES[i] + "-" + INICIALES[j]) + " " + porDia[i]);
-            i = j + 1;
-        }
-        return String.join(" · ", grupos);
     }
 
     // ---------------------------------------------------------------- Utilidades comunes

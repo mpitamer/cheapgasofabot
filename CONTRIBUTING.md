@@ -3,6 +3,7 @@
 El código de producción está en `src/main/java/gasofa/bot` y las pruebas en el paquete equivalente de `src/test/java`. La [guía de ejecución](EJECUCION.md) describe cómo seleccionar Java 27 y usar el wrapper.
 
 - Para cambiar los criterios de búsqueda de gasolineras, modifica `Catalogo` y añade a `CatalogoTest` un caso con precios y coordenadas que reproduzcan el comportamiento esperado. Para los cargadores, modifica `Cargadores` y usa el generador de XML de `CargadoresTest`.
+- Los criterios del indicador de margen están en `Margen`; si cambian, actualiza la tabla del README y la ayuda del bot.
 - El aspecto de las fichas está en `Formato`, separado del diálogo. Allí se traducen los códigos oficiales (conectores, pagos, horarios): si la fuente publica un código nuevo, añádelo a su tabla.
 - Para añadir otra fuente oficial, crea una fábrica en `ServicioDatos` con su `Config` (origen, caché, intervalo y lector) y añade su caché a `.gitignore`. Para añadir otro tipo de búsqueda, implementa `Modo`: al ser una interfaz sellada, el compilador señala los `switch` que hay que completar.
 - Para cambiar comandos o botones, comprueba en `CheapGasofaBotTest` qué mensaje se envía o se edita y qué estación resuelve cada pulsación. El cliente simulado permite hacerlo sin una cuenta de Telegram.

@@ -2,7 +2,7 @@
 
 Bot de Telegram para comparar precios de carburante en España y encontrar los puntos de recarga eléctrica más cercanos. Envía una ubicación, un código postal de cinco cifras o el nombre de una localidad o municipio. Recibirás un listado con hasta tres estaciones (🥇🥈🥉), sus precios para el carburante elegido y cuánto más cuestan que la más barata, distancia, dirección, horario publicado y fecha del catálogo. La primera fila de botones permite cambiar de combustible con un toque. El bot confirma la selección y recalcula el mismo listado. Pulsa el botón numerado «Obtener ubicación» para recibir el mapa de esa estación.
 
-Para coches eléctricos, `/cargadores` muestra los tres puntos de recarga más cercanos y `/cargarapida` solo los de 50 kW o más. Cada ficha, sobria y apoyada en la tipografía más que en los iconos, indica la potencia máxima con su tipo de carga (🐢 lenta, 🔋 semirrápida, ⚡ rápida, 🚀 ultrarrápida), la distancia, los conectores (CCS2, Tipo 2, CHAdeMO…) con su potencia y si hay que llevar cable, el número de puntos, el operador, la dirección, el horario, las formas de pago y los servicios cercanos. Los botones pasan de un modo a otro (gasolineras, todos los cargadores, carga rápida) sin repetir la búsqueda.
+Para coches eléctricos, `/cargadores` muestra los tres puntos de recarga más cercanos y `/cargarapida` solo los de 50 kW o más. Cada ficha, sobria y apoyada en la tipografía más que en los iconos, indica la potencia máxima con su tipo de carga (🐢 lenta, 🔋 semirrápida, ⚡ rápida, 🚀 ultrarrápida), la distancia, los conectores (CCS2, Tipo 2, CHAdeMO…) con su potencia y si hay que llevar cable, el número de puntos, un indicador de margen (●●● alto, ●●○ medio, ●○○ bajo), el operador, la dirección, el horario, las formas de pago y los servicios cercanos. Los botones pasan de un modo a otro (gasolineras, todos los cargadores, carga rápida) sin repetir la búsqueda.
 
 **Autor:** Moisés Pita Merino.
 
@@ -18,6 +18,7 @@ La [guía de ejecución](EJECUCION.md) explica cómo compilar, configurar el tok
 | `ServicioDatos` | Descarga y valida cada fuente oficial en segundo plano, publica los datos en memoria y conserva la última copia válida si la fuente falla. Se configura una vez por fuente: precios y puntos de recarga. |
 | `Catalogo`, `Gasolinera`, `Combustible` | Interpretan los precios oficiales, calculan distancias y ordenan las gasolineras por precio. |
 | `Cargadores`, `PuntoRecarga`, `Recarga` | Interpretan el XML oficial de puntos de recarga (DATEX II) y buscan los tres más cercanos, todos o solo de carga rápida. |
+| `Margen` | Calcula, con los datos oficiales, cuánto margen ofrece un punto de recarga si alguno falla o está ocupado. |
 | `Modo` | Lo que busca el usuario: un carburante o puntos de recarga. Es la preferencia que se recuerda y la que cambian los botones. |
 | `IndiceLugares`, `Geo` | Búsqueda por municipio o código postal con tolerancia a erratas, y cálculos de distancia, compartidos por ambas partes. |
 | `Formato` | Presenta las fichas en HTML de Telegram y traduce los códigos oficiales (conectores, pagos, horarios) a lenguaje claro. |
@@ -39,7 +40,20 @@ Muchos sitios oficiales se llaman con un código interno del operador. En ese ca
 
 Por texto, el lugar se sitúa con sus propios puntos de recarga (municipio o código postal) y, si no tiene ninguno, con sus gasolineras, para mostrar igualmente los cargadores más cercanos a ese pueblo.
 
-Los datos proceden del conjunto oficial [Puntos de recarga eléctrica para vehículos](https://nap.dgt.es/dataset/puntos-de-recarga-electrica-para-vehiculos) del Punto de Acceso Nacional (DGT, con datos del Ministerio para la Transición Ecológica, licencia CC BY). Se publica una vez al día y el bot lo consulta cada 6 horas; la última copia válida se guarda en `electrolineras.xml`. Los datos oficiales aún no incluyen precios ni disponibilidad en tiempo real, por lo que el listado recuerda consultarlos en la app del operador. Unos 12 000 puntos se leen en menos de un segundo y ocupan unos 20 MB de memoria; cada búsqueda tarda unos 0,15 ms.
+#### Margen de cada punto
+
+Los datos públicos no dicen si un cargador funciona ahora mismo. El margen resume las señales oficiales que reducen el riesgo de un viaje en balde:
+
+| Señal | Suma |
+| --- | --- |
+| 2 o 3 puntos de carga / 4 o más | 1 / 2 |
+| Pago con tarjeta bancaria (sin app ni registro) | 1 |
+| Abierto 24 h todos los días | 1 |
+| Registro revisado por el operador en los últimos 24 meses | 1 |
+
+Con 3 o más el margen es alto (●●●), con 2 es medio (●●○) y con menos, bajo (●○○). Si el registro lleva más de dos años sin revisar, la ficha lo indica. Con los datos actuales, el 37 % de los puntos tiene margen alto, el 40 % medio y el 22 % bajo. El estado en tiempo real existe en el sistema del Ministerio (Mapa REVE), pero todavía no se publica como datos abiertos en el Punto de Acceso Nacional; el servicio de descargas está preparado para añadirlo cuando se publique.
+
+Los datos proceden del conjunto oficial [Puntos de recarga eléctrica para vehículos](https://nap.dgt.es/dataset/puntos-de-recarga-electrica-para-vehiculos) del Punto de Acceso Nacional (DGT, con datos del Ministerio para la Transición Ecológica, licencia CC BY). Se publica una vez al día y el bot lo consulta cada 6 horas; el servidor lo envía comprimido (menos de 3 MB en lugar de unos 85 MB) y la última copia válida se guarda así, en `electrolineras.xml.gz`. Los datos oficiales aún no incluyen precios ni disponibilidad en tiempo real, por lo que el listado recuerda consultarlos en la app del operador. Unos 12 000 puntos se leen en menos de un segundo y ocupan unos 15 MB de memoria; cada búsqueda tarda unos 0,15 ms.
 
 ### Caídas de las fuentes oficiales
 
