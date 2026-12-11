@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.io.Reader;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
-import java.text.Normalizer;
 import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -15,13 +14,14 @@ import java.util.*;
 import java.util.regex.Pattern;
 
 /**
- * Catálogo inmutable con las estaciones de una descarga del Ministerio. Construye sus índices una
- * sola vez y responde, hasta la siguiente actualización, a tres tipos de consulta: por identificador
- * (botones de mapa), por lugar (texto o código postal) y por cercanía (ubicación compartida).
+ * Catálogo inmutable con las gasolineras y sus precios de una descarga del Ministerio. Construye sus
+ * índices una sola vez y responde, hasta la siguiente actualización, a tres tipos de consulta: por
+ * identificador (botones de mapa), por lugar (texto o código postal) y por cercanía (ubicación
+ * compartida). Al ser inmutable, lo pueden consultar muchos usuarios a la vez sin sincronización.
  *
  * @author Moisés Pita Merino
  */
-final class Catalogo {
+final class Catalogo implements ServicioDatos.Datos {
     /** Radios de búsqueda crecientes, en kilómetros, que se prueban hasta reunir tres estaciones. */
     private static final double[] RADIOS_KM = {2.5, 5, 10, 20, 50};
     /** Grados de latitud que abarcan, con margen, el radio máximo (1° ≈ 111 km). */
@@ -29,21 +29,18 @@ final class Catalogo {
     /** Número máximo de estaciones que se muestran en cada listado. */
     private static final int MAX_RESULTADOS = 3;
 
-    // Expresiones precompiladas: se usan miles de veces al indexar cada catálogo.
-    private static final Pattern DIACRITICOS = Pattern.compile("\\p{M}+");
-    private static final Pattern SEPARADORES = Pattern.compile("[\\s-]+");
+    /** Identificador oficial de estación (IDEESS); si falta o no es numérico se deriva uno estable. */
     private static final Pattern ID_OFICIAL = Pattern.compile("[0-9]{1,20}");
-    private static final Pattern SOLO_DIGITOS = Pattern.compile("\\d+");
 
     private final List<Gasolinera> estaciones;
     /** Índice por identificador, para resolver los botones «Obtener ubicación». */
     private final Map<String, Gasolinera> porId = new HashMap<>();
-    /** Índice por localidad, municipio (normalizados) y código postal. */
-    private final Map<String, List<Gasolinera>> lugares = new HashMap<>();
+    /** Índice por localidad, municipio y código postal. */
+    private final IndiceLugares<Gasolinera> lugares = new IndiceLugares<>();
     /** Fecha de publicación de los precios tal como la indica el Ministerio; puede estar vacía. */
     final String fecha;
     /** Momento de publicación interpretado a partir de {@link #fecha}; null si no tiene el formato esperado. */
-    final Instant publicado;
+    private final Instant publicado;
     /** Formato de la fecha del Ministerio, en hora peninsular española. */
     private static final DateTimeFormatter FORMATO_FECHA =
             DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss").withZone(ZoneId.of("Europe/Madrid"));
@@ -58,11 +55,7 @@ final class Catalogo {
         this.publicado = interpretarFecha(fecha);
         for (var g : estaciones) {
             porId.put(g.id(), g);
-            var claves = new HashSet<>(List.of(normalizar(g.localidad()), normalizar(g.municipio()), g.cp()));
-            claves.remove("");
-            for (var clave : claves) {
-                lugares.computeIfAbsent(clave, k -> new ArrayList<>()).add(g);
-            }
+            lugares.anadir(g, g.localidad(), g.municipio(), g.cp());
         }
     }
 
@@ -116,7 +109,7 @@ final class Catalogo {
     private static Gasolinera gasolinera(JsonObject obj) {
         double lat = coordenada(obj, "Latitud");
         double lon = coordenada(obj, "Longitud (WGS84)");
-        if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return null; // también descarta NaN
+        if (!Geo.validas(lat, lon)) return null; // también descarta NaN
         var precios = new EnumMap<Combustible, BigDecimal>(Combustible.class);
         for (var tipo : Combustible.values()) {
             String valor = campo(obj, tipo.campo);
@@ -149,8 +142,15 @@ final class Catalogo {
     }
 
     /** Número de estaciones válidas, para detectar descargas incompletas. */
-    int tamano() {
+    @Override
+    public int tamano() {
         return estaciones.size();
+    }
+
+    /** Momento de publicación de los precios; null si la fecha no tiene el formato esperado. */
+    @Override
+    public Instant publicado() {
+        return publicado;
     }
 
     /**
@@ -176,15 +176,6 @@ final class Catalogo {
     }
 
     /**
-     * Unifica mayúsculas, diacríticos, guiones y espacios para usar la misma clave al indexar y
-     * buscar.
-     */
-    private static String normalizar(String texto) {
-        String sinTildes = DIACRITICOS.matcher(Normalizer.normalize(texto, Normalizer.Form.NFD)).replaceAll("");
-        return SEPARADORES.matcher(sinTildes.toLowerCase(Locale.ROOT)).replaceAll(" ").strip();
-    }
-
-    /**
      * Asocia la estación con la distancia al usuario. En consultas por nombre o código postal la
      * distancia es NaN.
      */
@@ -199,54 +190,26 @@ final class Catalogo {
     }
 
     /**
-     * Busca por localidad, municipio o código postal. Prioriza la clave exacta; si no existe, admite
-     * el comienzo de un nombre compuesto («san» encuentra «san jose») y una errata en nombres de cinco
-     * o más letras. Los códigos postales conservan sus ceros iniciales y exigen coincidencia exacta.
+     * Busca por localidad, municipio o código postal, con las reglas de {@link IndiceLugares}.
      * @param consulta texto escrito por el usuario
      * @param tipo carburante cuyo precio se compara
      * @return hasta tres estaciones ordenadas por precio, con distancia NaN
      */
     List<Resultado> porLugar(String consulta, Combustible tipo) {
-        String clave = normalizar(consulta);
-        Collection<Gasolinera> candidatas = lugares.get(clave);
-        if (candidatas == null) {
-            if (clave.length() < 3 || SOLO_DIGITOS.matcher(clave).matches()) return List.of();
-            String prefijo = clave + " ";
-            boolean admiteErrata = clave.length() >= 5;
-            var coincidencias = new LinkedHashSet<Gasolinera>();
-            lugares.forEach((nombre, grupo) -> {
-                if (nombre.startsWith(prefijo) || (admiteErrata && aUnaEdicion(clave, nombre))) {
-                    coincidencias.addAll(grupo);
-                }
-            });
-            candidatas = coincidencias;
-        }
+        var candidatas = lugares.buscar(consulta);
         var resultados = new ArrayList<Resultado>(candidatas.size());
         for (var g : candidatas) resultados.add(new Resultado(g, Double.NaN));
         return masBaratas(resultados, tipo);
     }
 
     /**
-     * Indica si dos textos difieren como mucho en una inserción, eliminación o sustitución (distancia
-     * de Levenshtein ≤ 1), recorriéndolos una sola vez.
+     * Sitúa en el mapa un lugar escrito por el usuario a partir de sus gasolineras. Los puntos de
+     * recarga lo usan como respaldo cuando el lugar no tiene ningún cargador, para buscar los más
+     * cercanos a él.
+     * @return centro del lugar, o null si no se reconoce
      */
-    private static boolean aUnaEdicion(String a, String b) {
-        if (a.length() > b.length()) return aUnaEdicion(b, a);
-        if (b.length() - a.length() > 1) return false;
-        int i = 0;
-        int j = 0;
-        boolean corregido = false;
-        while (i < a.length() && j < b.length()) {
-            if (a.charAt(i) == b.charAt(j)) {
-                i++;
-            } else {
-                if (corregido) return false;
-                corregido = true;
-                if (a.length() == b.length()) i++;
-            }
-            j++;
-        }
-        return !corregido || j == b.length();
+    Geo.Coordenadas centro(String consulta) {
+        return Geo.centro(lugares.mejorGrupo(consulta), Gasolinera::latitud, Gasolinera::longitud);
     }
 
     /**

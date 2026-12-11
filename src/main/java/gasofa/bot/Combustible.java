@@ -2,11 +2,11 @@ package gasofa.bot;
 
 /**
  * Relaciona los carburantes del catálogo con sus etiquetas en español y con las claves exactas de
- * la fuente de precios.
+ * la fuente de precios. Es uno de los {@link Modo}s de búsqueda del bot.
  *
  * @author Moisés Pita Merino
  */
-enum Combustible {
+enum Combustible implements Modo {
     DIESEL("Gasóleo A", "Gasoleo A"),
     GASOLINA95("Gasolina 95 E5"),
     GASOLINA98("Gasolina 98 E5"),
@@ -33,5 +33,10 @@ enum Combustible {
     Combustible(String nombre, String campo) {
         this.nombre = nombre;
         this.campo = "Precio " + campo;
+    }
+
+    @Override
+    public String etiqueta() {
+        return nombre;
     }
 }

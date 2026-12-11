@@ -48,7 +48,7 @@ Usa una sola instancia por token. Para detener una ejecución en primer plano, p
 
 ## Versión portable para otro PC (Windows)
 
-`.\crear-portable.ps1` genera `dist\CheapGasofaBot-portable.zip` a partir del JAR compilado. El zip incluye un Java reducido (creado con `jlink`, por lo que el otro equipo no necesita instalar Java), el JAR con el token, la última copia de precios, un lanzador `Iniciar CheapGasofaBot.cmd` y un `LEEME.txt`. En el otro PC basta con descomprimirlo y hacer doble clic en el lanzador.
+`.\crear-portable.ps1` genera `dist\CheapGasofaBot-portable.zip` a partir del JAR compilado. El zip incluye un Java reducido (creado con `jlink`, por lo que el otro equipo no necesita instalar Java), el JAR con el token, la última copia de precios y de puntos de recarga, un lanzador `Iniciar CheapGasofaBot.cmd` y un `LEEME.txt`. En el otro PC basta con descomprimirlo y hacer doble clic en el lanzador.
 
 Requiere un JDK con `jlink` en este equipo (lo busca en `JAVA_HOME` o en `C:\Program Files\Java`) y haber compilado antes con `.telegram-token`. **El zip contiene el token**: `dist/` está en `.gitignore`. No lo compartas y ejecuta el bot en un solo equipo a la vez.
 
@@ -58,6 +58,6 @@ Requiere un JDK con `jlink` en este equipo (lo busca en `JAVA_HOME` o en `C:\Pro
 | --- | --- |
 | Java indica que la versión del archivo de clase es incompatible | Ejecuta el JAR con el mismo JDK 27 que usaste para compilar. |
 | El bot pide el token aunque el archivo existe | Comprueba el directorio desde el que has arrancado el proceso. El archivo se resuelve respecto a ese directorio. |
-| El catálogo no está disponible | Revisa el acceso al Ministerio y los permisos de escritura para `descarga.json`. Tras un fallo, el proceso reintenta a los 1, 2, 4 y 8 minutos y mientras tanto sirve la última copia válida. |
+| El catálogo o los cargadores no están disponibles | Revisa el acceso al Ministerio y a `nap.dgt.es`, y los permisos de escritura para `descarga.json` y `electrolineras.xml`. Tras un fallo, el proceso reintenta a los 1, 2, 4 y 8 minutos y mientras tanto sirve la última copia válida. |
 | Telegram indica un conflicto al recibir actualizaciones | Comprueba si otra instancia está utilizando el mismo token. |
-| `Unable to establish loopback connection` al arrancar o en `ServicioPreciosTest` (Windows) | La carpeta temporal usa un nombre corto (`NOMBRE~1`). Arranca con `.\iniciar-bot.ps1`, o añade `-Djdk.net.unixdomain.tmpdir=<ruta corta>` a `java`; para las pruebas, `-DargLine=-Djdk.net.unixdomain.tmpdir=<ruta corta>` a Maven. |
+| `Unable to establish loopback connection` al arrancar o en `ServicioDatosTest` (Windows) | La carpeta temporal usa un nombre corto (`NOMBRE~1`). Arranca con `.\iniciar-bot.ps1`, o añade `-Djdk.net.unixdomain.tmpdir=<ruta corta>` a `java`; para las pruebas, `-DargLine=-Djdk.net.unixdomain.tmpdir=<ruta corta>` a Maven. |

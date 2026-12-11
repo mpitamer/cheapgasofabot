@@ -1,0 +1,280 @@
+package gasofa.bot;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.*;
+import java.nio.file.*;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.*;
+
+/**
+ * Descarga periódicamente un conjunto de datos oficial y publica la última versión válida. Lo usan
+ * los precios de carburantes ({@link #carburantes}) y los puntos de recarga ({@link #cargadores});
+ * para añadir otra fuente basta con crear otra fábrica con su {@link Config}.
+ *
+ * <p><b>Rendimiento.</b> Las consultas nunca esperan a una descarga: leen la referencia de los datos
+ * vigentes (un campo volátil) y los recorren en memoria. La descarga y el análisis ocurren en un
+ * hilo propio y los datos nuevos sustituyen a los anteriores de una sola vez.
+ *
+ * <p><b>Frescura.</b> Se descarga con el intervalo de la configuración. Si un intento falla, se
+ * reintenta antes (1, 2, 4, 8 y 16 minutos, sin superar el intervalo normal).
+ *
+ * <p><b>Caídas de la fuente.</b> Se conserva en memoria y en disco la última copia válida, de modo
+ * que el bot sigue respondiendo (incluso tras reiniciarse) con los datos más recientes que
+ * consiguió. Se rechazan las descargas que no superan la validación, las que traen menos de la mitad
+ * de elementos que la copia vigente (respuesta incompleta) y las publicadas antes que ella.
+ *
+ * @param <T> datos ya interpretados que se publican
+ * @author Moisés Pita Merino
+ */
+final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseable {
+    private static final System.Logger LOG = System.getLogger(ServicioDatos.class.getName());
+    private static final URI ORIGEN_CARBURANTES = URI.create("https://energia.serviciosmin.gob.es/"
+            + "ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/");
+    private static final URI ORIGEN_CARGADORES = URI.create("https://nap.dgt.es/datex2/v3/miterd/"
+            + "EnergyInfrastructureTablePublication/electrolineras.xml");
+
+    /**
+     * Lo que debe ofrecer un conjunto de datos para que el servicio pueda validarlo antes de
+     * sustituir al vigente.
+     */
+    interface Datos {
+        /** Número de elementos válidos; sirve para detectar descargas incompletas. */
+        int tamano();
+
+        /** Momento de publicación según la fuente; null si no se conoce. */
+        Instant publicado();
+    }
+
+    /** Convierte el archivo descargado en datos validados. */
+    @FunctionalInterface
+    interface Lector<T> {
+        /** @throws IOException si el archivo no es válido o no contiene elementos utilizables */
+        T leer(Path archivo) throws IOException;
+    }
+
+    /**
+     * Textos que ven los usuarios según el estado de los datos.
+     * @param cargando antes de la primera descarga
+     * @param copiaGuardada al arrancar con la copia de disco, mientras se descarga la nueva
+     * @param sinDatos si la descarga falla y no hay ninguna copia
+     * @param caido si la descarga falla y se sirve la última copia válida
+     */
+    record Textos(String cargando, String copiaGuardada, String sinDatos, String caido) {}
+
+    /**
+     * Configuración de una fuente de datos.
+     * @param nombre nombre corto para los registros y el hilo de descarga
+     * @param origen URL del conjunto de datos
+     * @param formato tipo de contenido que se pide en la cabecera {@code Accept}; el servicio de
+     *                precios devuelve JSON o XML según ella
+     * @param cache archivo donde se guarda la última copia válida
+     * @param intervalo pausa entre el final de una descarga correcta y la siguiente
+     * @param limiteDescarga tiempo máximo para descargar el archivo completo
+     * @param lector intérprete del archivo
+     * @param textos avisos para los usuarios
+     */
+    record Config<T>(String nombre, URI origen, String formato, Path cache, Duration intervalo, Duration limiteDescarga,
+                     Lector<T> lector, Textos textos) {}
+
+    /**
+     * Instantánea que se entrega a cada consulta. Publica los datos y su aviso juntos para que la
+     * respuesta sea coherente.
+     * @param datos datos disponibles, o null si aún no hay ninguno
+     * @param aviso texto para el usuario sobre el estado de los datos; vacío si están al día
+     */
+    record Estado<T>(T datos, String aviso) {}
+
+    private final Config<T> config;
+    private final Path cache;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
+            .followRedirects(HttpClient.Redirect.NORMAL).build();
+    private final ScheduledExecutorService tarea;
+    /** Intentos fallidos seguidos; solo lo usa el hilo de descarga. */
+    private int fallosSeguidos;
+    private volatile Estado<T> estado;
+
+    ServicioDatos(Config<T> config) {
+        this.config = config;
+        this.cache = config.cache().toAbsolutePath();
+        this.estado = new Estado<>(null, config.textos().cargando());
+        this.tarea = Executors.newSingleThreadScheduledExecutor(r -> {
+            var hilo = new Thread(r, "descarga-" + config.nombre());
+            hilo.setDaemon(true);
+            return hilo;
+        });
+    }
+
+    /**
+     * Precios de carburantes del Ministerio (JSON de unos 12 MB, renovado cada pocos minutos). Se
+     * consulta cada 10 minutos.
+     */
+    static ServicioDatos<Catalogo> carburantes(Path cache) {
+        return carburantes(cache, ORIGEN_CARBURANTES);
+    }
+
+    /** Igual que {@link #carburantes(Path)} con otro origen, por ejemplo un servidor local en las pruebas. */
+    static ServicioDatos<Catalogo> carburantes(Path cache, URI origen) {
+        return new ServicioDatos<>(new Config<>("precios", origen, "application/json", cache, Duration.ofMinutes(10),
+                Duration.ofMinutes(3), archivo -> {
+                    try (var lector = Files.newBufferedReader(archivo)) {
+                        return Catalogo.leer(lector);
+                    }
+                }, new Textos(
+                        "Estoy descargando los precios del Ministerio. Inténtalo en unos instantes.",
+                        "Mostrando la última copia guardada mientras se consultan los precios.",
+                        "No he podido descargar los precios del Ministerio y aún no hay una copia disponible. Vuelve a intentarlo en unos minutos.",
+                        "El servicio del Ministerio no responde ahora mismo. Te muestro los últimos datos guardados.")));
+    }
+
+    /**
+     * Puntos de recarga del Punto de Acceso Nacional (XML DATEX II de unos 85 MB, publicado una vez
+     * al día). Se consulta cada 6 horas para recoger cuanto antes la publicación diaria sin descargar
+     * de más; el límite de descarga es mayor por el tamaño del archivo.
+     */
+    static ServicioDatos<Cargadores> cargadores(Path cache) {
+        return cargadores(cache, ORIGEN_CARGADORES);
+    }
+
+    /** Igual que {@link #cargadores(Path)} con otro origen, por ejemplo un servidor local en las pruebas. */
+    static ServicioDatos<Cargadores> cargadores(Path cache, URI origen) {
+        return new ServicioDatos<>(new Config<>("cargadores", origen, "application/xml", cache, Duration.ofHours(6),
+                Duration.ofMinutes(10), archivo -> {
+                    try (var entrada = Files.newInputStream(archivo)) {
+                        return Cargadores.leer(entrada);
+                    }
+                }, new Textos(
+                        "Estoy descargando los puntos de recarga oficiales. Inténtalo en unos instantes.",
+                        "Mostrando la última copia guardada de los puntos de recarga mientras se descarga la nueva.",
+                        "No he podido descargar los puntos de recarga y aún no hay una copia disponible. Vuelve a intentarlo en unos minutos.",
+                        "El servicio oficial de puntos de recarga no responde ahora mismo. Te muestro los últimos datos guardados.")));
+    }
+
+    /**
+     * Carga la caché si existe y lanza una primera descarga inmediata en segundo plano.
+     */
+    void iniciar() {
+        cargarCopia();
+        tarea.execute(this::ciclo);
+    }
+
+    /**
+     * Ejecuta un intento y programa el siguiente: tras el intervalo normal si ha ido bien, o antes si
+     * ha fallado (1, 2, 4, 8, 16 minutos…, sin superar el intervalo normal).
+     */
+    private void ciclo() {
+        fallosSeguidos = refrescar() ? 0 : fallosSeguidos + 1;
+        long minutosNormal = config.intervalo().toMinutes();
+        long minutos = fallosSeguidos == 0 ? minutosNormal
+                : Math.min(minutosNormal, 1L << Math.min(fallosSeguidos - 1, 4));
+        if (!tarea.isShutdown()) tarea.schedule(this::ciclo, minutos, TimeUnit.MINUTES);
+    }
+
+    /**
+     * Publica la copia guardada en disco, si existe y es válida, con un aviso de que puede no estar
+     * al día. Una copia dañada solo se registra: la siguiente descarga la sustituirá.
+     */
+    void cargarCopia() {
+        if (Files.isRegularFile(cache)) {
+            try {
+                estado = new Estado<>(config.lector().leer(cache), config.textos().copiaGuardada());
+            } catch (IOException | RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "Copia local de {0} ilegible: {1}", config.nombre(), e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Devuelve una instantánea de los datos disponibles y del estado de la última actualización.
+     */
+    Estado<T> actual() {
+        return estado;
+    }
+
+    /**
+     * Descarga en un archivo temporal, valida el contenido, publica los datos en memoria y
+     * reemplaza la caché. Si la descarga o la validación fallan, se conservan la copia y los datos
+     * anteriores; si solo falla el guardado, los datos nuevos se usan igualmente.
+     */
+    void actualizar() throws IOException, InterruptedException {
+        var peticion = HttpRequest.newBuilder(config.origen()).timeout(Duration.ofSeconds(40))
+                .header("Accept", config.formato()).GET().build();
+        Path temporal = Files.createTempFile(cache.getParent(), config.nombre() + "-", ".tmp");
+        try {
+            var respuesta = descargar(peticion, temporal);
+            if (respuesta.statusCode() != 200) throw new IOException("HTTP " + respuesta.statusCode());
+            T nuevo = config.lector().leer(temporal);
+            var vigente = estado.datos();
+            if (vigente != null) {
+                if (nuevo.tamano() < vigente.tamano() / 2) {
+                    throw new IOException("Descarga incompleta: " + nuevo.tamano() + " elementos frente a "
+                            + vigente.tamano());
+                }
+                if (nuevo.publicado() != null && vigente.publicado() != null
+                        && nuevo.publicado().isBefore(vigente.publicado())) {
+                    throw new IOException("La fuente ha devuelto datos anteriores a los vigentes");
+                }
+            }
+            // Los datos ya están validados: se publican aunque luego falle el guardado en disco.
+            estado = new Estado<>(nuevo, "");
+            try {
+                Files.move(temporal, cache, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                LOG.log(System.Logger.Level.WARNING, "No se pudo guardar la copia local de {0}: {1}",
+                        config.nombre(), e.getMessage());
+            }
+        } finally {
+            Files.deleteIfExists(temporal);
+        }
+    }
+
+    /**
+     * Descarga el cuerpo en {@code destino} con un límite de tiempo total. El límite de la petición
+     * solo cubre la espera de las cabeceras; sin este, un servidor que deja de enviar datos a mitad
+     * bloquearía para siempre el hilo de descarga y no habría más actualizaciones.
+     */
+    private HttpResponse<Path> descargar(HttpRequest peticion, Path destino) throws IOException, InterruptedException {
+        var envio = http.sendAsync(peticion, HttpResponse.BodyHandlers.ofFile(destino));
+        var limite = config.limiteDescarga();
+        try {
+            return envio.get(limite.toSeconds(), TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            envio.cancel(true);
+            throw new IOException("La descarga ha superado " + limite.toMinutes() + " minutos", e);
+        } catch (InterruptedException e) {
+            envio.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof IOException io ? io : new IOException(e.getCause());
+        }
+    }
+
+    /**
+     * Ejecuta un intento de actualización y aísla sus fallos para que siempre se programe el
+     * siguiente. Si falla, mantiene los datos vigentes y cambia el aviso que ven los usuarios.
+     * @return true si se han publicado datos nuevos
+     */
+    boolean refrescar() {
+        try {
+            actualizar();
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | RuntimeException e) {
+            var anterior = estado.datos();
+            estado = new Estado<>(anterior, anterior == null ? config.textos().sinDatos() : config.textos().caido());
+            LOG.log(System.Logger.Level.WARNING, "No se pudo actualizar {0}: {1}", config.nombre(), e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * Interrumpe la tarea de actualización y cierra el cliente HTTP.
+     */
+    @Override
+    public void close() {
+        tarea.shutdownNow();
+        http.close();
+    }
+}

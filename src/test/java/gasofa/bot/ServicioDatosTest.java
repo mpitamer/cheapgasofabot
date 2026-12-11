@@ -12,8 +12,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Prueba caídas y recuperación con un servidor HTTP local y una caché independiente. */
-class ServicioPreciosTest {
+/**
+ * Prueba el servicio de descargas (caídas, recuperación, validación y caché) con un servidor HTTP
+ * local y una caché independiente en cada prueba.
+ */
+class ServicioDatosTest {
     @TempDir Path carpeta;
 
     @Test void conservaLaUltimaCopiaTrasFallosYSeRecupera() throws Exception {
@@ -30,11 +33,11 @@ class ServicioPreciosTest {
         servidor.start();
         var ruta = carpeta.resolve("descarga.json");
         var uri = URI.create("http://127.0.0.1:" + servidor.getAddress().getPort());
-        try (var servicio = new ServicioPrecios(ruta, uri)) {
+        try (var servicio = ServicioDatos.carburantes(ruta, uri)) {
             Files.writeString(ruta, "{");
             servicio.cargarCopia();
             servicio.refrescar();
-            assertNull(servicio.actual().catalogo());
+            assertNull(servicio.actual().datos());
             assertTrue(servicio.actual().aviso().contains("no hay una copia"));
             String valido = """
                     {"Fecha":"lunes","ListaEESSPrecio":[{"Latitud":"40","Longitud (WGS84)":"-3","Precio Gasoleo A":"1,52"}]}
@@ -42,24 +45,24 @@ class ServicioPreciosTest {
             cuerpo.set(valido);
             codigo.set(200);
             servicio.refrescar();
-            var ultimo = servicio.actual().catalogo();
+            var ultimo = servicio.actual().datos();
             assertEquals("lunes", ultimo.fecha);
             for (String error : new String[]{"HTTP", "{", "{\"ListaEESSPrecio\":[]}"}) {
                 codigo.set(error.equals("HTTP") ? 503 : 200);
                 cuerpo.set(error);
                 servicio.refrescar();
-                assertSame(ultimo, servicio.actual().catalogo());
+                assertSame(ultimo, servicio.actual().datos());
                 assertTrue(servicio.actual().aviso().contains("últimos datos"));
                 assertEquals(valido, Files.readString(ruta));
             }
-            try (var reinicio = new ServicioPrecios(ruta, uri)) {
+            try (var reinicio = ServicioDatos.carburantes(ruta, uri)) {
                 reinicio.cargarCopia();
-                assertEquals("lunes", reinicio.actual().catalogo().fecha);
+                assertEquals("lunes", reinicio.actual().datos().fecha);
                 assertFalse(reinicio.actual().aviso().isBlank());
             }
             cuerpo.set(valido.replace("lunes", "martes"));
             servicio.refrescar();
-            assertEquals("martes", servicio.actual().catalogo().fecha);
+            assertEquals("martes", servicio.actual().datos().fecha);
             assertTrue(servicio.actual().aviso().isEmpty());
         } finally {
             servidor.stop(0);
@@ -82,26 +85,71 @@ class ServicioPreciosTest {
         });
         servidor.start();
         String fila = "{\"Latitud\":\"40\",\"Longitud (WGS84)\":\"-3\",\"Precio Gasoleo A\":\"1,5\",\"IDEESS\":\"%d\"}";
-        try (var servicio = new ServicioPrecios(carpeta.resolve("descarga.json"),
+        try (var servicio = ServicioDatos.carburantes(carpeta.resolve("descarga.json"),
                 URI.create("http://127.0.0.1:" + servidor.getAddress().getPort()))) {
             cuerpo.set(catalogo("10/12/2026 12:00:00", 4, fila));
             assertTrue(servicio.refrescar());
-            var vigente = servicio.actual().catalogo();
+            var vigente = servicio.actual().datos();
 
             cuerpo.set(catalogo("10/12/2026 12:30:00", 1, fila));
             assertFalse(servicio.refrescar(), "una sola estación de cuatro es una descarga incompleta");
-            assertSame(vigente, servicio.actual().catalogo());
+            assertSame(vigente, servicio.actual().datos());
 
             cuerpo.set(catalogo("10/12/2026 11:00:00", 4, fila));
             assertFalse(servicio.refrescar(), "datos publicados antes que los vigentes");
-            assertSame(vigente, servicio.actual().catalogo());
+            assertSame(vigente, servicio.actual().datos());
 
             cuerpo.set(catalogo("10/12/2026 13:00:00", 3, fila));
             assertTrue(servicio.refrescar());
-            assertEquals("10/12/2026 13:00:00", servicio.actual().catalogo().fecha);
+            assertEquals("10/12/2026 13:00:00", servicio.actual().datos().fecha);
         } finally {
             servidor.stop(0);
         }
+    }
+
+    /**
+     * La fuente de puntos de recarga usa el mismo servicio: pide XML, publica los datos y rechaza
+     * una descarga con menos de la mitad de puntos que la vigente.
+     */
+    @Test void descargaYValidaLosPuntosDeRecarga() throws Exception {
+        var cuerpo = new AtomicReference<String>();
+        var aceptado = new AtomicReference<String>();
+        var servidor = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        servidor.createContext("/", intercambio -> {
+            aceptado.set(intercambio.getRequestHeaders().getFirst("Accept"));
+            byte[] bytes = cuerpo.get().getBytes(StandardCharsets.UTF_8);
+            try (intercambio) {
+                intercambio.sendResponseHeaders(200, bytes.length);
+                intercambio.getResponseBody().write(bytes);
+            }
+        });
+        servidor.start();
+        var ruta = carpeta.resolve("electrolineras.xml");
+        try (var servicio = ServicioDatos.cargadores(ruta, URI.create("http://127.0.0.1:" + servidor.getAddress().getPort()))) {
+            assertNull(servicio.actual().datos());
+            assertTrue(servicio.actual().aviso().contains("puntos de recarga"));
+            cuerpo.set(CargadoresTest.xml("2026-12-11T13:00:00+01:00", sitios(4)));
+            assertTrue(servicio.refrescar());
+            assertEquals("application/xml", aceptado.get());
+            assertEquals(4, servicio.actual().datos().tamano());
+            assertTrue(Files.isRegularFile(ruta));
+
+            cuerpo.set(CargadoresTest.xml("2026-12-12T13:00:00+01:00", sitios(1)));
+            assertFalse(servicio.refrescar(), "un punto de cuatro es una descarga incompleta");
+            assertEquals(4, servicio.actual().datos().tamano());
+            assertTrue(servicio.actual().aviso().contains("últimos datos"));
+        } finally {
+            servidor.stop(0);
+        }
+    }
+
+    private static CargadoresTest.Sitio[] sitios(int cuantos) {
+        var sitios = new CargadoresTest.Sitio[cuantos];
+        for (int i = 0; i < cuantos; i++) {
+            sitios[i] = new CargadoresTest.Sitio("S" + i, "Sitio " + i, "Op", "28001", "Madrid", 40 + i / 100.0, -3, "",
+                    "iec62196T2,mode3AC3p,socket,22000");
+        }
+        return sitios;
     }
 
     private static String catalogo(String fecha, int estaciones, String fila) {

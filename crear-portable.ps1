@@ -43,9 +43,10 @@ New-Item -ItemType Directory -Force $carpeta | Out-Null
 
 # Java mínimo para el bot. Módulos calculados con jdeps, más:
 #  - jdk.localedata: formato español (coma decimal en precios y distancias);
-#  - java.logging y jdk.unsupported: los usan las librerías de registro, HTTP y JSON.
+#  - java.logging y jdk.unsupported: los usan las librerías de registro, HTTP y JSON;
+#  - java.xml: lectura del XML oficial de puntos de recarga.
 Write-Host "Creando el Java reducido con $jlink ..."
-& $jlink --add-modules 'java.base,java.desktop,java.net.http,java.sql,java.logging,jdk.unsupported,jdk.localedata' `
+& $jlink --add-modules 'java.base,java.desktop,java.net.http,java.sql,java.logging,java.xml,jdk.unsupported,jdk.localedata' `
     --include-locales 'es,en' --strip-debug --no-header-files --no-man-pages --compress zip-9 `
     --output (Join-Path $carpeta 'runtime')
 if ($LASTEXITCODE -ne 0) { throw 'jlink ha fallado.' }
@@ -53,6 +54,8 @@ if ($LASTEXITCODE -ne 0) { throw 'jlink ha fallado.' }
 Copy-Item $jar $carpeta
 # Una copia de precios permite responder desde el primer segundo, aunque el Ministerio no esté disponible.
 if (Test-Path 'descarga.json') { Copy-Item 'descarga.json' $carpeta }
+# Igual con los puntos de recarga, que se publican una vez al día.
+if (Test-Path 'electrolineras.xml') { Copy-Item 'electrolineras.xml' $carpeta }
 
 $lanzador = @'
 @echo off
@@ -90,9 +93,10 @@ IMPORTANTE
 - Esta carpeta contiene el token del bot dentro de cheapgasofabot.jar. Quien tenga el zip
   puede controlar el bot: no lo compartas ni lo subas a Internet. Si se filtra, revoca el
   token en @BotFather (/revoke) y genera un zip nuevo.
-- El equipo necesita acceso a Internet (Telegram y el servicio de precios del Ministerio).
-- descarga.json guarda la última copia de precios. Si el Ministerio no responde, el bot
-  sigue usando esa copia e indica su antigüedad.
+- El equipo necesita acceso a Internet (Telegram, el servicio de precios del Ministerio y
+  el Punto de Acceso Nacional para los puntos de recarga).
+- descarga.json guarda la última copia de precios y electrolineras.xml la de los puntos de
+  recarga. Si una fuente no responde, el bot sigue usando su copia e indica su antigüedad.
 
 ARRANCAR CON WINDOWS (opcional)
 Pulsa Win+R, escribe shell:startup y crea allí un acceso directo a

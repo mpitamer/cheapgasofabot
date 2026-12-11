@@ -11,8 +11,8 @@ import org.telegram.telegrambots.longpolling.TelegramBotsLongPollingApplication;
 import org.telegram.telegrambots.meta.api.methods.GetMe;
 
 /**
- * Punto de entrada del JAR. Obtiene el token, conecta el cliente de Telegram con el servicio de
- * precios y registra el consumidor de mensajes.
+ * Punto de entrada del JAR. Obtiene el token, conecta el cliente de Telegram con los servicios de
+ * datos (precios de carburantes y puntos de recarga) y registra el consumidor de mensajes.
  *
  * @author Moisés Pita Merino
  */
@@ -23,7 +23,7 @@ public final class GasofaPpal {
     private GasofaPpal() {}
 
     /**
-     * Verifica la identidad del bot, arranca la descarga periódica de precios e inicia el long
+     * Verifica la identidad del bot, arranca las descargas periódicas de datos e inicia el long
      * polling. El hilo principal queda en espera hasta que se pide detener el proceso (Ctrl+C o
      * señal del sistema); entonces deja de recibir mensajes, termina las respuestas en curso y
      * cierra las conexiones.
@@ -44,11 +44,13 @@ public final class GasofaPpal {
                 Thread.currentThread().interrupt();
             }
         }, "parada-ordenada"));
-        try (var precios = new ServicioPrecios(Path.of("descarga.json"))) {
+        try (var precios = ServicioDatos.carburantes(Path.of("descarga.json"));
+             var cargadores = ServicioDatos.cargadores(Path.of("electrolineras.xml"))) {
             String nombre = cliente.execute(new GetMe()).getUserName();
             precios.iniciar();
+            cargadores.iniciar();
             // El orden de cierre importa: primero deja de recibir mensajes y después termina los pendientes.
-            try (var bot = new CheapGasofaBot(cliente, precios::actual, nombre);
+            try (var bot = new CheapGasofaBot(cliente, precios::actual, cargadores::actual, nombre);
                  var aplicacion = new TelegramBotsLongPollingApplication()) {
                 aplicacion.registerBot(token, bot);
                 log.log(System.Logger.Level.INFO, "Bot iniciado");

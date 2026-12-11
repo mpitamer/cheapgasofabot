@@ -1,6 +1,9 @@
 target/
 descarga.json
 precios-*.tmp
+# Última copia de los puntos de recarga y temporales de su descarga.
+electrolineras.xml
+cargadores-*.tmp
 .env
 .telegram-token
 # Ningún JAR debe subirse: el de compilación local puede llevar el token dentro.
