@@ -55,7 +55,7 @@ Copy-Item $jar $carpeta
 # Una copia de precios permite responder desde el primer segundo, aunque el Ministerio no esté disponible.
 if (Test-Path 'descarga.json') { Copy-Item 'descarga.json' $carpeta }
 # Igual con los puntos de recarga, que se publican una vez al día.
-if (Test-Path 'electrolineras.xml') { Copy-Item 'electrolineras.xml' $carpeta }
+if (Test-Path 'electrolineras.xml.gz') { Copy-Item 'electrolineras.xml.gz' $carpeta }
 
 $lanzador = @'
 @echo off
@@ -95,7 +95,7 @@ IMPORTANTE
   token en @BotFather (/revoke) y genera un zip nuevo.
 - El equipo necesita acceso a Internet (Telegram, el servicio de precios del Ministerio y
   el Punto de Acceso Nacional para los puntos de recarga).
-- descarga.json guarda la última copia de precios y electrolineras.xml la de los puntos de
+- descarga.json guarda la última copia de precios y electrolineras.xml.gz la de los puntos de
   recarga. Si una fuente no responde, el bot sigue usando su copia e indica su antigüedad.
 
 ARRANCAR CON WINDOWS (opcional)

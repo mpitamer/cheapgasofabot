@@ -22,7 +22,9 @@ class CargadoresTest {
 
     /**
      * Catálogo de ejemplo alrededor de Madrid (40, -3): un cargador lento a 1 km, uno semirrápido a
-     * 2 km, uno rápido a 30 km, uno ultrarrápido a 60 km y uno en Ávila (05001) a unos 90 km.
+     * 2 km, uno rápido a 30 km, uno ultrarrápido a 60 km y uno en Ávila (05001) a unos 90 km. Todos
+     * admiten tarjeta bancaria; el de Ávila (identificador «C…») tiene el registro sin revisar desde
+     * 2022 y los demás, de noviembre de 2026.
      */
     static Cargadores cargadores() throws IOException {
         return leer(xml("2026-12-11T13:21:07.805+01:00",
@@ -61,6 +63,7 @@ class CargadoresTest {
         for (var s : sitios) {
             texto.append("""
                     <egi:energyInfrastructureSite id="%s"><fac:name><com:values><com:value lang="es">%s</com:value></com:values></fac:name>
+                    <fac:lastUpdated>%s</fac:lastUpdated>
                     <fac:accessibility xsi:nil="true"/>
                     <fac:operatingHours><fac:label>%s</fac:label></fac:operatingHours>
                     <fac:locationReference xsi:type="loc:PointLocation"><loc:_locationReferenceExtension><loc:facilityLocation><locx:address>
@@ -77,7 +80,8 @@ class CargadoresTest {
                     <egi:authenticationAndIdentificationMethods>apps</egi:authenticationAndIdentificationMethods>
                     <egi:authenticationAndIdentificationMethods>creditCard</egi:authenticationAndIdentificationMethods>
                     <egi:authenticationAndIdentificationMethods>debitCard</egi:authenticationAndIdentificationMethods>
-                    """.formatted(s.id(), s.nombre(), s.horario(), s.cp(), s.municipio(), s.lat(), s.lon(), s.operador(), s.id()));
+                    """.formatted(s.id(), s.nombre(),
+                    s.id().startsWith("C") ? "2022-05-01T10:00:00.000+02:00" : "2026-11-01T10:00:00.000+01:00", s.horario(), s.cp(), s.municipio(), s.lat(), s.lon(), s.operador(), s.id()));
             for (var c : s.conectores()) {
                 var partes = c.split(",");
                 texto.append("""
@@ -156,12 +160,12 @@ class CargadoresTest {
                 Electrolinera Sur</b>
                 ⚡ <b>Rápida · 100 kW</b> · a 30,02 km
                 <b>CCS2</b> 1 × 100 kW · <b>CHAdeMO</b> 1 × 50 kW
-                2 puntos de carga · Operador Tres
+                ●●● Margen alto · 2 puntos de carga · Operador Tres
                 📍 Calle Mayor 1, 28900 Getafe (Madrid)
                 <i>Abierto 24 h todos los días</i>
                 <i>Pago con app o tarjeta bancaria · Al aire libre, junto a cafetería</i>""", ficha);
-        long iconos = ficha.codePoints().filter(c -> c > 0x2000).count();
-        assertTrue(iconos <= 3, "la ficha se apoya en la tipografía, no en los iconos: " + iconos);
+        long emojis = ficha.codePoints().filter(c -> c > 0x2000 && c != '●' && c != '○' && c != '×').count();
+        assertTrue(emojis <= 2, "la ficha se apoya en la tipografía, no en los iconos: " + emojis);
 
         var lento = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1));
         assertTrue(lento.contains("🐢 <b>Lenta · 7,4 kW</b>"));
@@ -170,15 +174,39 @@ class CargadoresTest {
         var centro = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A2"), 2));
         assertTrue(centro.contains("<i>Horario · L-V 08:00-22:00 · S-D 10:00-14:00</i>"));
 
-        assertEquals("L-V 08:00-22:00 · S-D 10:00-14:00", Formato.horario(datos.punto("A2").horario()));
-        assertEquals("Abierto según temporada", Formato.horario("Abierto según temporada"));
-        assertEquals("L-V 09:00-21:30 · S-D cerrado", Formato.horario("Lunes (09:00 - 21:30) Martes (09:00 - 21:30) "
+        assertEquals("L-V 08:00-22:00 · S-D 10:00-14:00", datos.punto("A2").horario());
+        assertEquals(datos.punto("A2").horario(), Cargadores.resumirHorario(datos.punto("A2").horario()), "un resumen no cambia");
+        assertEquals("Abierto según temporada", Cargadores.resumirHorario("Abierto según temporada"));
+        assertEquals("L-V 09:00-21:30 · S-D cerrado", Cargadores.resumirHorario("Lunes (09:00 - 21:30) Martes (09:00 - 21:30) "
                 + "Miercoles (09:00 - 21:30) Jueves (09:00 - 21:30) Viernes (09:00 - 21:30) Sabado (00:00 - 00:00) Domingo (00:00 - 00:00)"));
-        assertEquals("", Formato.horario(TODOS_LOS_DIAS_24H.replace("23:59", "00:00")), "sin horario informado");
+        assertEquals("", Cargadores.resumirHorario(TODOS_LOS_DIAS_24H.replace("23:59", "00:00")), "sin horario informado");
         assertEquals("🚀 <b>Ultrarrápida · 350 kW</b>", Formato.clasePotencia(350));
         assertEquals("🔋 <b>Semirrápida · 22 kW</b>", Formato.clasePotencia(22));
         assertEquals("app", Formato.pagos(new java.util.LinkedHashSet<>(java.util.List.of("apps"))));
         assertEquals("Junto a cafetería y tienda", Formato.entorno("", java.util.List.of("cafe", "shop", "cafe")));
+    }
+
+    /**
+     * El margen suma puntos de carga, pago con tarjeta, apertura 24 h y registro reciente; un
+     * registro antiguo se indica en la ficha.
+     */
+    @Test void calculaElMargenConLosDatosOficiales() throws Exception {
+        assertEquals(Margen.BAJO, Margen.de(1, false, false, true));
+        assertEquals(Margen.MEDIO, Margen.de(2, false, false, true));
+        assertEquals(Margen.MEDIO, Margen.de(4, false, false, false));
+        assertEquals(Margen.ALTO, Margen.de(4, false, false, true));
+        assertEquals(Margen.ALTO, Margen.de(1, true, true, true));
+
+        var datos = cargadores();
+        assertEquals(Margen.ALTO, datos.punto("A1").margen(), "2 puntos, tarjeta, 24 h y registro reciente");
+        assertEquals(Margen.MEDIO, datos.punto("B2").margen(), "1 punto, tarjeta, registro reciente, sin horario");
+        var avila = datos.punto("C1");
+        assertFalse(avila.registroReciente());
+        assertEquals(Margen.BAJO, avila.margen(), "1 punto y tarjeta, pero registro de 2022");
+        var ficha = Formato.fichaCargador(new Cargadores.Resultado(avila, 90));
+        assertTrue(ficha.contains("●○○ Margen bajo · 1 punto de carga"));
+        assertTrue(ficha.endsWith(" · sin revisar desde 2022</i>"), ficha);
+        assertFalse(Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1)).contains("sin revisar"));
     }
 
     /**

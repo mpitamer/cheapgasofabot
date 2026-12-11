@@ -45,7 +45,7 @@ public final class GasofaPpal {
             }
         }, "parada-ordenada"));
         try (var precios = ServicioDatos.carburantes(Path.of("descarga.json"));
-             var cargadores = ServicioDatos.cargadores(Path.of("electrolineras.xml"))) {
+             var cargadores = ServicioDatos.cargadores(Path.of("electrolineras.xml.gz"))) {
             String nombre = cliente.execute(new GetMe()).getUserName();
             precios.iniciar();
             cargadores.iniciar();

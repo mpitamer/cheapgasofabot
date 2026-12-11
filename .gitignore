@@ -2,7 +2,7 @@ target/
 descarga.json
 precios-*.tmp
 # Última copia de los puntos de recarga y temporales de su descarga.
-electrolineras.xml
+electrolineras.xml*
 cargadores-*.tmp
 .env
 .telegram-token

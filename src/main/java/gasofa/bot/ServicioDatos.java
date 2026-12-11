@@ -1,12 +1,17 @@
 package gasofa.bot;
 
+import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.file.*;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.*;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Descarga periódicamente un conjunto de datos oficial y publica la última versión válida. Lo usan
@@ -16,6 +21,11 @@ import java.util.concurrent.*;
  * <p><b>Rendimiento.</b> Las consultas nunca esperan a una descarga: leen la referencia de los datos
  * vigentes (un campo volátil) y los recorren en memoria. La descarga y el análisis ocurren en un
  * hilo propio y los datos nuevos sustituyen a los anteriores de una sola vez.
+ *
+ * <p><b>Compresión.</b> Las descargas piden el contenido comprimido con gzip. Si la fuente lo
+ * admite (el Punto de Acceso Nacional reduce así los puntos de recarga de unos 85 MB a menos de
+ * 3 MB) se guarda comprimido tal cual llega; si no, sin comprimir. {@link #abrir} distingue un caso
+ * del otro por su contenido, de modo que los lectores no tienen que saberlo.
  *
  * <p><b>Frescura.</b> Se descarga con el intervalo de la configuración. Si un intento falla, se
  * reintenta antes (1, 2, 4, 8 y 16 minutos, sin superar el intervalo normal).
@@ -118,7 +128,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     static ServicioDatos<Catalogo> carburantes(Path cache, URI origen) {
         return new ServicioDatos<>(new Config<>("precios", origen, "application/json", cache, Duration.ofMinutes(10),
                 Duration.ofMinutes(3), archivo -> {
-                    try (var lector = Files.newBufferedReader(archivo)) {
+                    try (var lector = new InputStreamReader(abrir(archivo), StandardCharsets.UTF_8)) {
                         return Catalogo.leer(lector);
                     }
                 }, new Textos(
@@ -129,9 +139,10 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     }
 
     /**
-     * Puntos de recarga del Punto de Acceso Nacional (XML DATEX II de unos 85 MB, publicado una vez
-     * al día). Se consulta cada 6 horas para recoger cuanto antes la publicación diaria sin descargar
-     * de más; el límite de descarga es mayor por el tamaño del archivo.
+     * Puntos de recarga del Punto de Acceso Nacional (XML DATEX II de unos 85 MB, menos de 3 MB
+     * comprimido, publicado una vez al día). Se consulta cada 6 horas para recoger cuanto antes la
+     * publicación diaria sin descargar de más. El límite de descarga es amplio por si la fuente deja
+     * de comprimir.
      */
     static ServicioDatos<Cargadores> cargadores(Path cache) {
         return cargadores(cache, ORIGEN_CARGADORES);
@@ -141,7 +152,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     static ServicioDatos<Cargadores> cargadores(Path cache, URI origen) {
         return new ServicioDatos<>(new Config<>("cargadores", origen, "application/xml", cache, Duration.ofHours(6),
                 Duration.ofMinutes(10), archivo -> {
-                    try (var entrada = Files.newInputStream(archivo)) {
+                    try (var entrada = abrir(archivo)) {
                         return Cargadores.leer(entrada);
                     }
                 }, new Textos(
@@ -199,7 +210,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
      */
     void actualizar() throws IOException, InterruptedException {
         var peticion = HttpRequest.newBuilder(config.origen()).timeout(Duration.ofSeconds(40))
-                .header("Accept", config.formato()).GET().build();
+                .header("Accept", config.formato()).header("Accept-Encoding", "gzip").GET().build();
         Path temporal = Files.createTempFile(cache.getParent(), config.nombre() + "-", ".tmp");
         try {
             var respuesta = descargar(peticion, temporal);
@@ -226,6 +237,25 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
             }
         } finally {
             Files.deleteIfExists(temporal);
+        }
+    }
+
+    /**
+     * Abre un archivo guardado por el servicio, descomprimiéndolo si está en gzip. Lo reconoce por
+     * sus dos primeros bytes (0x1f 0x8b), así que sirve tanto para copias comprimidas como para las
+     * que la fuente envió sin comprimir.
+     * @return flujo con el contenido original; el llamador debe cerrarlo
+     */
+    static InputStream abrir(Path archivo) throws IOException {
+        var entrada = new BufferedInputStream(Files.newInputStream(archivo), 1 << 16);
+        try {
+            entrada.mark(2);
+            boolean gzip = entrada.read() == 0x1f && entrada.read() == 0x8b;
+            entrada.reset();
+            return gzip ? new GZIPInputStream(entrada, 1 << 16) : entrada;
+        } catch (IOException e) {
+            entrada.close();
+            throw e;
         }
     }
 

@@ -82,6 +82,7 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
             🔌 Coches eléctricos
             ⚡ /cargadores muestra los 3 puntos de recarga más cercanos y /cargarapida solo los de 50 kW o más. Amplío la búsqueda lo necesario para encontrar siempre 3.
             🔋 Verás la potencia, los conectores, el operador, el horario y cómo pagar. Los datos oficiales aún no incluyen precios.
+            ●●● El margen resume cuánto puedes confiar en cargar al llegar: suman los puntos de carga (más puntos, menos riesgo de encontrarlos ocupados o averiados), el pago con tarjeta, abrir 24 h y que el operador haya revisado el registro en los dos últimos años.
 
             🔄 Los botones de cada listado cambian de carburante o de tipo de carga sin repetir la búsqueda. Pulsa «🗺️ Obtener ubicación» para ver el punto en el mapa.
             💡 También puedes buscar directamente: /gasolina95 28013 o /cargarapida Zaragoza.""";
