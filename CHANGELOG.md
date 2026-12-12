@@ -1,5 +1,33 @@
 # Historial de cambios
 
+## 1.3.1 · 12/12/2026
+
+Versión de correcciones, a partir de una auditoría del proyecto.
+
+### Búsqueda por nombre de lugar
+
+- Se reconocen los municipios escritos de la forma habitual. Las fuentes publican «Coruña (A)», «Ejido (El)» o «Alicante/Alacant», y el bot no encontraba «A Coruña», «Las Palmas», «El Ejido», «Alicante» o «Pamplona»; «Elche» llevaba a Elche de la Sierra y «San Sebastián», a San Sebastián de los Reyes. Afectaba a gasolineras y a cargadores.
+- Un pueblo sin cargadores ya no se confunde con otro de nombre parecido: `/cargadores Abejar` (Soria) mostraba los de Béjar (Salamanca). Ocurría en 111 municipios.
+- El lugar se sitúa con sus gasolineras antes que con sus cargadores, porque la fuente de puntos de recarga asigna algunos a un municipio equivocado, y unas coordenadas erróneas ya no desplazan el centro. Un municipio prevalece sobre las aldeas homónimas.
+- El listado de cargadores indica el lugar y su provincia, y avisa cuando ha corregido una errata.
+- Comprobado con los 3259 municipios del catálogo de gasolineras: todos se encuentran, y ninguno a más de 30 km de su posición.
+
+### Margen en carga rápida
+
+- En `/cargarapida`, el margen y la capacidad solo cuentan los puntos de 50 kW o más («1 punto rápido de 4»). Antes contaban también los lentos, y el margen salía más alto de lo debido en 704 de los 5349 sitios de carga rápida.
+- «Sin revisar desde 2023» pasa a «registro actualizado en 2023»: la fecha es la del registro, no la de una revisión del cargador.
+
+### Datos y mensajes
+
+- Una descarga que pierde la fecha de publicación ya no sustituye a una fechada (después se habría aceptado una versión más antigua), y una con fecha futura se rechaza (habría bloqueado las correctas). El mínimo de la mitad de elementos se calcula sin redondeo.
+- Los horarios con dos tramos en un mismo día conservan ambos («L 08:00-14:00 y 16:00-20:00»).
+- Las búsquedas de más de 100 caracteres se rechazan con un mensaje claro, en vez de provocar una respuesta que Telegram no admite. Las formas de pago desconocidas se escapan en el HTML.
+
+### Desarrollo
+
+- El proyecto se compila para Java 25 (antes 27) y se comprueba en GitHub con las dos versiones.
+- Nueva clase `Lugar`. 28 pruebas, con una por cada fallo corregido.
+
 ## 1.3.0 · 11/12/2026
 
 ### Margen de cada punto de recarga

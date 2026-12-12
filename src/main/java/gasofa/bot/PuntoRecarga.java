@@ -24,6 +24,7 @@ import java.util.Set;
  * @param latitud latitud en grados
  * @param longitud longitud en grados
  * @param puntos número de puntos de carga (vehículos que pueden cargar a la vez)
+ * @param puntosRapidos cuántos de ellos tienen algún conector de carga rápida
  * @param conectores conectores de todos los puntos del sitio
  * @param pagos formas de identificación y pago (apps, rfid, creditCard…)
  * @param tipoSitio tipo de emplazamiento (openSpace, onstreet, inBuilding…), o vacío
@@ -32,14 +33,12 @@ import java.util.Set;
  * @param actualizado última actualización del registro por el operador, o null si no consta
  * @param registroReciente si esa actualización entra en el plazo de {@link Margen#REGISTRO_RECIENTE}
  *                         respecto a la publicación del conjunto
- * @param margen margen de confianza calculado con los datos oficiales
  * @author Moisés Pita Merino
  */
 record PuntoRecarga(String id, String nombre, String operador, String direccion, String municipio,
                     String provincia, String cp, String horario, double latitud, double longitud,
-                    int puntos, List<Conector> conectores, Set<String> pagos, String tipoSitio,
-                    List<String> servicios, double potenciaMaxKw, Instant actualizado, boolean registroReciente,
-                    Margen margen) {
+                    int puntos, int puntosRapidos, List<Conector> conectores, Set<String> pagos, String tipoSitio,
+                    List<String> servicios, double potenciaMaxKw, Instant actualizado, boolean registroReciente) {
 
     /**
      * Conector de un punto de carga.
@@ -59,6 +58,16 @@ record PuntoRecarga(String id, String nombre, String operador, String direccion,
         conectores = List.copyOf(conectores);
         pagos = Collections.unmodifiableSet(new LinkedHashSet<>(pagos));
         servicios = List.copyOf(servicios);
+    }
+
+    /**
+     * Margen del punto según lo que se busca: en carga rápida solo cuentan los puntos rápidos, porque
+     * uno lento no es alternativa si el rápido está ocupado o averiado.
+     */
+    Margen margen(Recarga modo) {
+        return Margen.de(modo == Recarga.RAPIDA ? puntosRapidos : puntos,
+                pagos.contains("creditCard") || pagos.contains("debitCard"),
+                horario.equals(Cargadores.ABIERTO_SIEMPRE), registroReciente);
     }
 
     /** Distancia de círculo máximo hasta un origen, en kilómetros. */

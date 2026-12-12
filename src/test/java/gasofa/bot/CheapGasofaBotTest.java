@@ -278,11 +278,11 @@ class CheapGasofaBotTest {
         assertEquals(java.util.List.of("🔌 Cargadores eléctricos", "⚡ Carga rápida"),
                 filaElectrica.stream().map(b -> b.getText()).toList());
 
-        // Por texto: Ávila tiene cargadores; San José no, y se sitúa con sus gasolineras.
+        // Por texto: Getafe solo tiene cargadores; San José, solo gasolineras.
         enviados.clear();
-        bot.consume(mensaje("\"text\":\"/cargadores Ávila\""));
+        bot.consume(mensaje("\"text\":\"/cargadores Getafe\""));
         var porLugar = ((SendMessage) enviados.getFirst()).getText();
-        assertTrue(porLugar.contains("<i>Alrededor de «Ávila»</i>") && porLugar.contains("1. Plaza Ávila"));
+        assertTrue(porLugar.contains("<i>Alrededor de Getafe (Madrid)</i>") && porLugar.contains("1. Electrolinera Sur"));
         enviados.clear();
         bot.consume(mensaje("\"text\":\"san jose\""));
         assertTrue(((SendMessage) enviados.getFirst()).getText().contains("1. Garaje Lento"));
@@ -295,6 +295,65 @@ class CheapGasofaBotTest {
         var lugar = assertInstanceOf(SendVenue.class, enviados.getLast());
         assertEquals("Hub Autovía", lugar.getTitle());
         assertEquals(40.54, lugar.getLatitude());
+    }
+
+    /**
+     * Un pueblo sin cargadores se sitúa con sus gasolineras aunque haya otro de nombre parecido que
+     * sí tiene: «Abejar» (Soria) no puede llevar a «Béjar» (Salamanca). Se mantiene al cambiar de
+     * modo, y una errata se corrige avisando del lugar elegido.
+     */
+    @Test void unNombreExactoGanaAUnoParecidoDeLaOtraFuente() throws Exception {
+        var enviados = new ArrayList<Object>();
+        var cliente = (TelegramClient) Proxy.newProxyInstance(TelegramClient.class.getClassLoader(),
+                new Class<?>[]{TelegramClient.class}, (proxy, metodo, args) -> {
+                    enviados.add(args[0]);
+                    return null;
+                });
+        var catalogo = Catalogo.leer(new java.io.StringReader("""
+                {"Fecha":"","ListaEESSPrecio":[{"Rótulo":"Estación","Latitud":"41,80","Longitud (WGS84)":"-2,78",
+                  "Municipio":"Abejar","Provincia":"SORIA","C.P.":"42146","Precio Gasoleo A":"1,5"}]}"""));
+        var bejar = new CargadoresTest.Sitio("BE", "Cargador de Béjar", "Op", "37700", "Béjar", 40.39, -5.76, "",
+                "iec62196T2COMBO,mode4DC,cableMode3,50000");
+        var vinuesa = new CargadoresTest.Sitio("VI", "Cargador de Vinuesa", "Op", "42150", "Vinuesa", 41.91, -2.76, "",
+                "iec62196T2COMBO,mode4DC,cableMode3,50000");
+        for (var sitios : java.util.List.of(new CargadoresTest.Sitio[]{bejar, vinuesa}, new CargadoresTest.Sitio[]{vinuesa, bejar})) {
+            var cargadores = CargadoresTest.leer(CargadoresTest.xml("2026-12-11T13:00:00+01:00", sitios));
+            var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""),
+                    () -> new ServicioDatos.Estado<>(cargadores, ""), "cheap_bot");
+            for (String consulta : java.util.List.of("Abejar", "42146")) {
+                enviados.clear();
+                bot.consume(mensaje("\"text\":\"/cargadores " + consulta + "\""));
+                var listado = (SendMessage) enviados.getFirst();
+                assertTrue(listado.getText().contains("Abejar (Soria)</i>"), listado.getText());
+                assertTrue(listado.getText().contains("1. Cargador de Vinuesa"));
+                var teclado = ((InlineKeyboardMarkup) listado.getReplyMarkup()).getKeyboard();
+                enviados.clear();
+                bot.consume(pulsacion(teclado.getFirst().getFirst().getCallbackData()));
+                assertTrue(((EditMessageText) enviados.getFirst()).getText().contains("1. Cargador de Vinuesa"));
+            }
+            enviados.clear();
+            bot.consume(mensaje("\"text\":\"/cargadores vinuessa\""));
+            assertTrue(((SendMessage) enviados.getFirst()).getText()
+                    .contains("<i>No encuentro «vinuessa». Te muestro los alrededores de Vinuesa (Madrid)</i>"));
+        }
+    }
+
+    /** Un texto desmesurado se rechaza con claridad: copiado en la respuesta superaría el límite de Telegram. */
+    @Test void rechazaUnaBusquedaDemasiadoLarga() throws Exception {
+        var enviados = new ArrayList<SendMessage>();
+        var cliente = (TelegramClient) Proxy.newProxyInstance(TelegramClient.class.getClassLoader(),
+                new Class<?>[]{TelegramClient.class}, (proxy, metodo, args) -> {
+                    enviados.add((SendMessage) args[0]);
+                    return null;
+                });
+        var catalogo = CatalogoTest.catalogo();
+        var cargadores = CargadoresTest.cargadores();
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""),
+                () -> new ServicioDatos.Estado<>(cargadores, ""), "cheap_bot");
+        bot.consume(mensaje("\"text\":\"/cargadores " + "-".repeat(3800) + "Madrid\""));
+        assertEquals(1, enviados.size());
+        assertTrue(enviados.getFirst().getText().contains("demasiado largo"));
+        assertTrue(enviados.getFirst().getText().length() < 200);
     }
 
     /** Si los cargadores aún no se han descargado, se avisa sin afectar a las gasolineras. */

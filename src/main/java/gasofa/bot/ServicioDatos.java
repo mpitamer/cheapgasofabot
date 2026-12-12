@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.file.*;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.*;
@@ -33,13 +34,17 @@ import java.util.zip.GZIPInputStream;
  * <p><b>Caídas de la fuente.</b> Se conserva en memoria y en disco la última copia válida, de modo
  * que el bot sigue respondiendo (incluso tras reiniciarse) con los datos más recientes que
  * consiguió. Se rechazan las descargas que no superan la validación, las que traen menos de la mitad
- * de elementos que la copia vigente (respuesta incompleta) y las publicadas antes que ella.
+ * de elementos que la copia vigente (respuesta incompleta), las publicadas antes que ella, las que
+ * no indican la fecha si ella la tenía (no se podría saber si son anteriores) y las que tienen una
+ * fecha futura (harían rechazar después todas las correctas).
  *
  * @param <T> datos ya interpretados que se publican
  * @author Moisés Pita Merino
  */
 final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseable {
     private static final System.Logger LOG = System.getLogger(ServicioDatos.class.getName());
+    /** Adelanto que se admite en la fecha de publicación, por si el reloj de este equipo va atrasado. */
+    private static final Duration TOLERANCIA_FUTURO = Duration.ofDays(1);
     private static final URI ORIGEN_CARBURANTES = URI.create("https://energia.serviciosmin.gob.es/"
             + "ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/");
     private static final URI ORIGEN_CARGADORES = URI.create("https://nap.dgt.es/datex2/v3/miterd/"
@@ -98,6 +103,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
 
     private final Config<T> config;
     private final Path cache;
+    private final Clock reloj;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private final ScheduledExecutorService tarea;
@@ -105,8 +111,9 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     private int fallosSeguidos;
     private volatile Estado<T> estado;
 
-    ServicioDatos(Config<T> config) {
+    ServicioDatos(Config<T> config, Clock reloj) {
         this.config = config;
+        this.reloj = reloj;
         this.cache = config.cache().toAbsolutePath();
         this.estado = new Estado<>(null, config.textos().cargando());
         this.tarea = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -121,11 +128,11 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
      * consulta cada 10 minutos.
      */
     static ServicioDatos<Catalogo> carburantes(Path cache) {
-        return carburantes(cache, ORIGEN_CARBURANTES);
+        return carburantes(cache, ORIGEN_CARBURANTES, Clock.systemUTC());
     }
 
-    /** Igual que {@link #carburantes(Path)} con otro origen, por ejemplo un servidor local en las pruebas. */
-    static ServicioDatos<Catalogo> carburantes(Path cache, URI origen) {
+    /** Igual que {@link #carburantes(Path)} con otro origen y reloj, por ejemplo un servidor local en las pruebas. */
+    static ServicioDatos<Catalogo> carburantes(Path cache, URI origen, Clock reloj) {
         return new ServicioDatos<>(new Config<>("precios", origen, "application/json", cache, Duration.ofMinutes(10),
                 Duration.ofMinutes(3), archivo -> {
                     try (var lector = new InputStreamReader(abrir(archivo), StandardCharsets.UTF_8)) {
@@ -135,7 +142,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
                         "Estoy descargando los precios del Ministerio. Inténtalo en unos instantes.",
                         "Mostrando la última copia guardada mientras se consultan los precios.",
                         "No he podido descargar los precios del Ministerio y aún no hay una copia disponible. Vuelve a intentarlo en unos minutos.",
-                        "El servicio del Ministerio no responde ahora mismo. Te muestro los últimos datos guardados.")));
+                        "El servicio del Ministerio no responde ahora mismo. Te muestro los últimos datos guardados.")), reloj);
     }
 
     /**
@@ -145,11 +152,11 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
      * de comprimir.
      */
     static ServicioDatos<Cargadores> cargadores(Path cache) {
-        return cargadores(cache, ORIGEN_CARGADORES);
+        return cargadores(cache, ORIGEN_CARGADORES, Clock.systemUTC());
     }
 
-    /** Igual que {@link #cargadores(Path)} con otro origen, por ejemplo un servidor local en las pruebas. */
-    static ServicioDatos<Cargadores> cargadores(Path cache, URI origen) {
+    /** Igual que {@link #cargadores(Path)} con otro origen y reloj, por ejemplo un servidor local en las pruebas. */
+    static ServicioDatos<Cargadores> cargadores(Path cache, URI origen, Clock reloj) {
         return new ServicioDatos<>(new Config<>("cargadores", origen, "application/xml", cache, Duration.ofHours(6),
                 Duration.ofMinutes(10), archivo -> {
                     try (var entrada = abrir(archivo)) {
@@ -159,7 +166,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
                         "Estoy descargando los puntos de recarga oficiales. Inténtalo en unos instantes.",
                         "Mostrando la última copia guardada de los puntos de recarga mientras se descarga la nueva.",
                         "No he podido descargar los puntos de recarga y aún no hay una copia disponible. Vuelve a intentarlo en unos minutos.",
-                        "El servicio oficial de puntos de recarga no responde ahora mismo. Te muestro los últimos datos guardados.")));
+                        "El servicio oficial de puntos de recarga no responde ahora mismo. Te muestro los últimos datos guardados.")), reloj);
     }
 
     /**
@@ -189,7 +196,9 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     void cargarCopia() {
         if (Files.isRegularFile(cache)) {
             try {
-                estado = new Estado<>(config.lector().leer(cache), config.textos().copiaGuardada());
+                T copia = config.lector().leer(cache);
+                rechazarFechaFutura(copia);
+                estado = new Estado<>(copia, config.textos().copiaGuardada());
             } catch (IOException | RuntimeException e) {
                 LOG.log(System.Logger.Level.WARNING, "Copia local de {0} ilegible: {1}", config.nombre(), e.getMessage());
             }
@@ -216,15 +225,20 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
             var respuesta = descargar(peticion, temporal);
             if (respuesta.statusCode() != 200) throw new IOException("HTTP " + respuesta.statusCode());
             T nuevo = config.lector().leer(temporal);
+            rechazarFechaFutura(nuevo);
             var vigente = estado.datos();
             if (vigente != null) {
-                if (nuevo.tamano() < vigente.tamano() / 2) {
+                if (2L * nuevo.tamano() < vigente.tamano()) {
                     throw new IOException("Descarga incompleta: " + nuevo.tamano() + " elementos frente a "
                             + vigente.tamano());
                 }
-                if (nuevo.publicado() != null && vigente.publicado() != null
-                        && nuevo.publicado().isBefore(vigente.publicado())) {
-                    throw new IOException("La fuente ha devuelto datos anteriores a los vigentes");
+                if (vigente.publicado() != null) {
+                    if (nuevo.publicado() == null) {
+                        throw new IOException("La fuente no indica una fecha de publicación válida");
+                    }
+                    if (nuevo.publicado().isBefore(vigente.publicado())) {
+                        throw new IOException("La fuente ha devuelto datos anteriores a los vigentes");
+                    }
                 }
             }
             // Los datos ya están validados: se publican aunque luego falle el guardado en disco.
@@ -237,6 +251,13 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
             }
         } finally {
             Files.deleteIfExists(temporal);
+        }
+    }
+
+    /** Una fecha futura es un error de la fuente: aceptarla haría rechazar las publicaciones correctas. */
+    private void rechazarFechaFutura(T datos) throws IOException {
+        if (datos.publicado() != null && datos.publicado().isAfter(reloj.instant().plus(TOLERANCIA_FUTURO))) {
+            throw new IOException("Fecha de publicación futura: " + datos.publicado());
         }
     }
 

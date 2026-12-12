@@ -1,13 +1,13 @@
 # Ejecutar CheapGasofaBot
 
-Ejecuta los comandos desde la raíz del proyecto, donde está `pom.xml`. Necesitas un JDK 27. El wrapper descarga Maven y sus dependencias en la primera compilación. Para atender mensajes, el proceso necesita acceso a Telegram y al servicio de precios del Ministerio, además de permiso de escritura en el directorio de trabajo.
+Ejecuta los comandos desde la raíz del proyecto, donde está `pom.xml`. Necesitas un JDK 25 o posterior. El wrapper descarga Maven y sus dependencias en la primera compilación. Para atender mensajes, el proceso necesita acceso a Telegram y al servicio de precios del Ministerio, además de permiso de escritura en el directorio de trabajo.
 
 ## 1. Seleccionar Java y compilar
 
-**Windows (PowerShell).** Si usas Java 25 para otro proyecto, abre una ventana nueva y configura Java 27 solo para esta sesión. Sustituye la ruta de ejemplo por la de tu JDK 27.
+**Windows (PowerShell).** Si usas otra versión de Java para otro proyecto, abre una ventana nueva y configura el JDK solo para esta sesión. Sustituye la ruta de ejemplo por la de tu JDK.
 
 ```powershell
-$env:JAVA_HOME = 'C:\ruta\al\jdk-27'
+$env:JAVA_HOME = 'C:\ruta\al\jdk-25'
 & "$env:JAVA_HOME\bin\java.exe" -version
 .\mvnw.cmd clean verify
 ```
@@ -15,12 +15,12 @@ $env:JAVA_HOME = 'C:\ruta\al\jdk-27'
 **Linux o macOS.** Ajusta la ruta al directorio del JDK que contiene `bin/java`.
 
 ```sh
-export JAVA_HOME=/ruta/al/jdk-27
+export JAVA_HOME=/ruta/al/jdk-25
 "$JAVA_HOME/bin/java" -version
 sh mvnw clean verify
 ```
 
-Comprueba que la versión es 27 y que Maven termina con `BUILD SUCCESS`. El archivo ejecutable con dependencias es `target/cheapgasofabot.jar`, el único JAR que queda en `target/`. Las pruebas usan un catálogo local y simulan Telegram, por lo que puedes compilarlas y ejecutarlas antes de configurar el bot.
+Comprueba que la versión es 25 o posterior y que Maven termina con `BUILD SUCCESS`. El archivo ejecutable con dependencias es `target/cheapgasofabot.jar`, el único JAR que queda en `target/`. Las pruebas usan un catálogo local y simulan Telegram, por lo que puedes compilarlas y ejecutarlas antes de configurar el bot.
 
 ## 2. Configurar el token
 
@@ -56,7 +56,7 @@ Requiere un JDK con `jlink` en este equipo (lo busca en `JAVA_HOME` o en `C:\Pro
 
 | Síntoma | Comprobación |
 | --- | --- |
-| Java indica que la versión del archivo de clase es incompatible | Ejecuta el JAR con el mismo JDK 27 que usaste para compilar. |
+| Java indica que la versión del archivo de clase es incompatible | Ejecuta el JAR con Java 25 o posterior. |
 | El bot pide el token aunque el archivo existe | Comprueba el directorio desde el que has arrancado el proceso. El archivo se resuelve respecto a ese directorio. |
 | El catálogo o los cargadores no están disponibles | Revisa el acceso al Ministerio y a `nap.dgt.es`, y los permisos de escritura para `descarga.json` y `electrolineras.xml.gz`. Tras un fallo, el proceso reintenta a los 1, 2, 4 y 8 minutos y mientras tanto sirve la última copia válida. |
 | Telegram indica un conflicto al recibir actualizaciones | Comprueba si otra instancia está utilizando el mismo token. |

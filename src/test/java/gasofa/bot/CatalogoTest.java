@@ -68,6 +68,57 @@ class CatalogoTest {
     }
 
     /**
+     * Las fuentes escriben el artículo al final («Coruña (A)», «Ejido, El») y los nombres bilingües
+     * con barra («Alicante/Alacant»); los usuarios los escriben de la forma habitual.
+     */
+    @Test void encuentraNombresConArticuloYBilingues() throws IOException {
+        var catalogo = Catalogo.leer(new StringReader("""
+                {"Fecha":"","ListaEESSPrecio":[
+                  {"Rótulo":"Coruña","Latitud":"43,3","Longitud (WGS84)":"-8,4","Municipio":"Coruña (A)","Provincia":"CORUÑA (A)","Precio Gasoleo A":"1"},
+                  {"Rótulo":"Ejido","Latitud":"36,7","Longitud (WGS84)":"-2,8","Municipio":"Ejido (El)","Provincia":"ALMERÍA","Precio Gasoleo A":"1"},
+                  {"Rótulo":"Alicante","Latitud":"38,3","Longitud (WGS84)":"-0,5","Municipio":"Alicante/Alacant","Provincia":"ALICANTE","Precio Gasoleo A":"1"},
+                  {"Rótulo":"Hospitalet","Latitud":"41,3","Longitud (WGS84)":"2,1","Municipio":"Hospitalet de Llobregat (L')","Precio Gasoleo A":"1"},
+                  {"Rótulo":"Elche","Latitud":"38,2","Longitud (WGS84)":"-0,7","Municipio":"Elche/Elx","Precio Gasoleo A":"1"},
+                  {"Rótulo":"Sierra","Latitud":"38,4","Longitud (WGS84)":"-2","Municipio":"Elche de la Sierra","Precio Gasoleo A":"1"},
+                  {"Rótulo":"Palmas","Latitud":"28,1","Longitud (WGS84)":"-15,4","Municipio":"Palmas de Gran Canaria (Las)","Precio Gasoleo A":"1"}]}"""));
+        var esperados = java.util.Map.of("A Coruña", "Coruña", "coruña", "Coruña", "El Ejido", "Ejido", "Alicante", "Alicante",
+                "alacant", "Alicante", "L'Hospitalet de Llobregat", "Hospitalet", "L’Hospitalet", "Hospitalet",
+                "Elche", "Elche", "Las Palmas", "Palmas", "Coruña (A)", "Coruña");
+        esperados.forEach((consulta, rotulo) -> assertEquals(java.util.List.of(rotulo),
+                catalogo.porLugar(consulta, DIESEL).stream().map(r -> r.estacion().nombre()).toList(), consulta));
+        assertEquals("Las Palmas de Gran Canaria", Lugar.resolver("Las Palmas", null, catalogo).nombre());
+        assertFalse(Lugar.resolver("Las Palmas", null, catalogo).corrige("Las Palmas"), "completar no es corregir");
+        var lugar = Lugar.resolver("coruña", null, catalogo);
+        assertEquals("A Coruña", lugar.descripcion(), "nombre habitual y sin repetir la provincia");
+        assertEquals("El Ejido (Almería)", Lugar.resolver("el ejido", null, catalogo).descripcion());
+    }
+
+    /**
+     * Al situar un lugar, un municipio gana a las aldeas homónimas, entre provincias se elige la que
+     * tiene más estaciones y unas coordenadas equivocadas no desplazan el centro.
+     */
+    @Test void situaElLugarSinMezclarHomonimosNiErroresDeCoordenadas() throws IOException {
+        String fila = "{\"Latitud\":\"%s\",\"Longitud (WGS84)\":\"%s\",\"Localidad\":\"%s\",\"Municipio\":\"%s\",\"Provincia\":\"%s\",\"Precio Gasoleo A\":\"1\"}";
+        var catalogo = Catalogo.leer(new StringReader("{\"ListaEESSPrecio\":[" + String.join(",",
+                fila.formatted("39,5", "-2,7", "BELMONTE", "Belmonte", "CUENCA"),
+                fila.formatted("43,2", "-6,2", "BELMONTE", "Miranda", "ASTURIAS"),
+                fila.formatted("43,2", "-6,2", "BELMONTE", "Miranda", "ASTURIAS"),
+                fila.formatted("38,1", "-4,9", "VISO (EL)", "Viso (El)", "CÓRDOBA"),
+                fila.formatted("43,3", "-5,7", "EL VISO", "Langreo", "ASTURIAS"),
+                fila.formatted("41,38", "2,17", "BARCELONA", "Barcelona", "BARCELONA"),
+                fila.formatted("41,40", "2,15", "BARCELONA", "Barcelona", "BARCELONA"),
+                fila.formatted("0", "0", "BARCELONA", "Barcelona", "BARCELONA"),
+                fila.formatted("43,31", "-1,98", "SAN SEBASTIAN", "Donostia-San Sebastián", "GIPUZKOA"),
+                fila.formatted("40,5", "-3,6", "SAN SEBASTIAN DE LOS REYES", "San Sebastián de los Reyes", "MADRID")) + "]}"));
+        assertEquals("Belmonte (Cuenca)", Lugar.resolver("belmonte", null, catalogo).descripcion());
+        assertEquals("El Viso (Córdoba)", Lugar.resolver("el viso", null, catalogo).descripcion());
+        assertEquals(2, catalogo.porLugar("el viso", DIESEL).size(), "los precios muestran los dos, con su provincia");
+        assertEquals(41.38, Lugar.resolver("barcelona", null, catalogo).centro().latitud(), 1e-9);
+        assertEquals("GIPUZKOA", catalogo.porLugar("San Sebastián", DIESEL).getFirst().estacion().provincia());
+        assertEquals(1, catalogo.porLugar("San Sebastián", DIESEL).size());
+    }
+
+    /**
      * Evita que una descarga vacía o incompleta se acepte como catálogo.
      */
     @Test void rechazaDescargasVaciasOTruncadas() {

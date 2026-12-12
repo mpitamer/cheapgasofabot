@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>gasofa.bot</groupId>
   <artifactId>cheapgasofabot</artifactId>
-  <version>1.3.0</version>
+  <version>1.3.1</version>
   <name>CheapGasofaBot</name>
   <description>Bot de Telegram que compara precios de carburantes en España.</description>
   <licenses>
@@ -20,7 +20,7 @@
     </developer>
   </developers>
   <properties>
-    <maven.compiler.release>27</maven.compiler.release>
+    <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <telegrambots.version>10.4.0</telegrambots.version>
   </properties>

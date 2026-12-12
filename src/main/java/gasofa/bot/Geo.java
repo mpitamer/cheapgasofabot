@@ -38,18 +38,19 @@ final class Geo {
     }
 
     /**
-     * Calcula el centro (media de coordenadas) de un grupo de elementos. Es suficiente para grupos
-     * pequeños como los de un municipio o un código postal.
+     * Calcula el centro de un grupo de elementos, como los de un municipio o un código postal. Usa la
+     * mediana de cada coordenada y no la media: las fuentes traen algún sitio con las coordenadas
+     * equivocadas, y uno solo bastaría para alejar la media decenas de kilómetros.
      * @return centro del grupo, o null si está vacío
      */
     static <T> Coordenadas centro(Collection<T> elementos, ToDoubleFunction<T> latitud, ToDoubleFunction<T> longitud) {
         if (elementos.isEmpty()) return null;
-        double lat = 0;
-        double lon = 0;
-        for (var e : elementos) {
-            lat += latitud.applyAsDouble(e);
-            lon += longitud.applyAsDouble(e);
-        }
-        return new Coordenadas(lat / elementos.size(), lon / elementos.size());
+        return new Coordenadas(mediana(elementos, latitud), mediana(elementos, longitud));
+    }
+
+    private static <T> double mediana(Collection<T> elementos, ToDoubleFunction<T> valor) {
+        double[] valores = elementos.stream().mapToDouble(valor).sorted().toArray();
+        int mitad = valores.length / 2;
+        return valores.length % 2 == 1 ? valores[mitad] : (valores[mitad - 1] + valores[mitad]) / 2;
     }
 }

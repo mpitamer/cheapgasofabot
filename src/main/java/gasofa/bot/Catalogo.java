@@ -10,6 +10,7 @@ import java.time.DateTimeException;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -43,7 +44,8 @@ final class Catalogo implements ServicioDatos.Datos {
     private final Instant publicado;
     /** Formato de la fecha del Ministerio, en hora peninsular española. */
     private static final DateTimeFormatter FORMATO_FECHA =
-            DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss").withZone(ZoneId.of("Europe/Madrid"));
+            DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm:ss")
+                    .withResolverStyle(ResolverStyle.STRICT).withZone(ZoneId.of("Europe/Madrid"));
 
     /**
      * Agrupa cada estación por municipio, localidad y código postal. Las claves coincidentes de una
@@ -203,13 +205,27 @@ final class Catalogo implements ServicioDatos.Datos {
     }
 
     /**
-     * Sitúa en el mapa un lugar escrito por el usuario a partir de sus gasolineras. Los puntos de
-     * recarga lo usan como respaldo cuando el lugar no tiene ningún cargador, para buscar los más
-     * cercanos a él.
-     * @return centro del lugar, o null si no se reconoce
+     * Sitúa en el mapa un lugar escrito por el usuario a partir de sus gasolineras. Sirve para
+     * buscar los cargadores más cercanos a él (véase {@link Lugar#resolver}).
+     * @return lugar, o null si ninguna estación coincide con la calidad indicada
      */
-    Geo.Coordenadas centro(String consulta) {
-        return Geo.centro(lugares.mejorGrupo(consulta), Gasolinera::latitud, Gasolinera::longitud);
+    Lugar lugar(String consulta, IndiceLugares.Nivel nivel) {
+        String clave = IndiceLugares.normalizar(consulta);
+        var grupo = lugares.grupo(consulta, nivel);
+        if (nivel == IndiceLugares.Nivel.EXACTO) {
+            // Un municipio pesa más que las aldeas homónimas de otros: «Belmonte» es el de Cuenca.
+            grupo = grupo.stream().filter(g -> g.cp().equals(clave) || IndiceLugares.nombra(g.municipio(), clave)).toList();
+        }
+        return Lugar.de(grupo, nivel != IndiceLugares.Nivel.PARECIDO,
+                g -> nombreLugar(g, clave), Gasolinera::provincia, Gasolinera::latitud, Gasolinera::longitud);
+    }
+
+    /** Nombre del lugar buscado: la localidad si es lo que se escribió; si no, el municipio. */
+    private static String nombreLugar(Gasolinera g, String clave) {
+        boolean porLocalidad = g.municipio().isBlank()
+                || (IndiceLugares.nombra(g.localidad(), clave) && !IndiceLugares.nombra(g.municipio(), clave));
+        return (g.cp().equals(clave) ? clave + " " : "")
+                + IndiceLugares.legible(Cargadores.capitalizar(porLocalidad ? g.localidad() : g.municipio()));
     }
 
     /**

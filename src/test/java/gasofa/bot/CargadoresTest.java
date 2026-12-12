@@ -23,7 +23,7 @@ class CargadoresTest {
     /**
      * Catálogo de ejemplo alrededor de Madrid (40, -3): un cargador lento a 1 km, uno semirrápido a
      * 2 km, uno rápido a 30 km, uno ultrarrápido a 60 km y uno en Ávila (05001) a unos 90 km. Todos
-     * admiten tarjeta bancaria; el de Ávila (identificador «C…») tiene el registro sin revisar desde
+     * admiten tarjeta bancaria; el de Ávila (identificador «C…») tiene el registro actualizado en
      * 2022 y los demás, de noviembre de 2026.
      */
     static Cargadores cargadores() throws IOException {
@@ -146,16 +146,59 @@ class CargadoresTest {
 
     @Test void situaUnLugarPorSusPuntos() throws Exception {
         var datos = cargadores();
-        var avila = datos.centro("avila");
-        assertEquals(40.656, avila.latitud(), 1e-9);
-        assertNotNull(datos.centro("05001"));
-        assertNotNull(datos.centro("san sebastian"), "por el comienzo de un nombre compuesto");
-        assertNull(datos.centro("Toledo"));
+        assertEquals(40.656, Lugar.resolver("avila", datos, null).centro().latitud(), 1e-9);
+        assertEquals("05001 Ávila", Lugar.resolver("05001", datos, null).nombre());
+        var compuesto = Lugar.resolver("san sebastian", datos, null);
+        assertEquals("San Sebastián de los Reyes", compuesto.nombre(), "por el comienzo de un nombre compuesto");
+        assertFalse(compuesto.exacto());
+        assertNull(Lugar.resolver("Toledo", datos, null));
+    }
+
+    /**
+     * En carga rápida solo cuentan los puntos de 50 kW o más: un sitio con un punto rápido y tres
+     * lentos no ofrece alternativa si el rápido está ocupado. El umbral se aplica antes de redondear
+     * y dos conectores del mismo punto cuentan una vez.
+     */
+    @Test void elMargenDeCargaRapidaSoloCuentaLosPuntosRapidos() throws Exception {
+        String xml = xml("2026-12-11T13:00:00+01:00",
+                new Sitio("M1", "Mixto", "Op", "28001", "Madrid", 40, -3, TODOS_LOS_DIAS_24H,
+                        "iec62196T2COMBO,mode4DC,cableMode3,50000", "iec62196T2,mode3AC3p,socket,49999",
+                        "iec62196T2,mode3AC3p,socket,22000", "iec62196T2,mode3AC3p,socket,22000"),
+                new Sitio("M2", "Doble", "Op", "28001", "Madrid", 40.01, -3, "",
+                        "iec62196T2COMBO,mode4DC,cableMode3,50000", "chademo,mode4DC,cableMode3,50000"));
+        // Une los dos puntos de M2 en uno solo con dos conectores.
+        int segundo = xml.indexOf("id=\"M2\"");
+        String union = xml.substring(0, segundo) + xml.substring(segundo).replaceFirst(
+                "</egi:connector></egi:refillPoint>\\s*<egi:refillPoint.*?</fac:name>", "</egi:connector>");
+        var datos = leer(union);
+        var mixto = datos.punto("M1");
+        assertEquals(4, mixto.puntos());
+        assertEquals(1, mixto.puntosRapidos());
+        assertEquals(Margen.de(4, true, true, true), mixto.margen(Recarga.TODAS));
+        assertEquals(Margen.de(1, true, true, true), mixto.margen(Recarga.RAPIDA));
+        var resultado = new Cargadores.Resultado(mixto, 1);
+        assertTrue(Formato.fichaCargador(resultado, Recarga.RAPIDA).contains(" · 1 punto rápido de 4"));
+        assertTrue(Formato.fichaCargador(resultado, Recarga.TODAS).contains(" · 4 puntos de carga"));
+        var doble = datos.punto("M2");
+        assertEquals(1, doble.puntos());
+        assertEquals(2, doble.conectores().size());
+        assertEquals(1, doble.puntosRapidos());
+        assertTrue(Formato.fichaCargador(new Cargadores.Resultado(doble, 1), Recarga.RAPIDA).contains(" · 1 punto de carga"));
+    }
+
+    /** Un día con dos tramos conserva ambos, en orden, y solo se agrupa con días iguales. */
+    @Test void conservaLosHorariosPartidos() {
+        assertEquals("L 08:00-14:00 y 16:00-20:00",
+                Cargadores.resumirHorario("Lunes (16:00 - 20:00) Lunes (8:00 - 14:00)"));
+        assertEquals("L-M 08:00-14:00 y 16:00-20:00 · X 08:00-14:00", Cargadores.resumirHorario(
+                "Lunes (08:00 - 14:00) Lunes (16:00 - 20:00) Martes (08:00 - 14:00) Martes (16:00 - 20:00) Miercoles (08:00 - 14:00)"));
+        assertEquals("L 24 h", Cargadores.resumirHorario("Lunes (08:00 - 14:00) Lunes (00:00 - 23:59)"));
+        assertEquals("L 08:00-14:00", Cargadores.resumirHorario("Lunes (00:00 - 00:00) Lunes (08:00 - 14:00)"));
     }
 
     @Test void presentaLasFichasConLoMasImportante() throws Exception {
         var datos = cargadores();
-        var ficha = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("B1"), 30.02));
+        var ficha = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("B1"), 30.02), Recarga.TODAS);
         assertEquals("""
                 Electrolinera Sur</b>
                 ⚡ <b>Rápida · 100 kW</b> · a 30,02 km
@@ -167,11 +210,11 @@ class CargadoresTest {
         long emojis = ficha.codePoints().filter(c -> c > 0x2000 && c != '●' && c != '○' && c != '×').count();
         assertTrue(emojis <= 2, "la ficha se apoya en la tipografía, no en los iconos: " + emojis);
 
-        var lento = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1));
+        var lento = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1), Recarga.TODAS);
         assertTrue(lento.contains("🐢 <b>Lenta · 7,4 kW</b>"));
         assertTrue(lento.contains("<b>Schuko</b> 1 × 3,7 kW <i>(lleva tu cable)</i>"));
         assertTrue(lento.contains("Horario") == false && lento.contains("Abierto 24 h"));
-        var centro = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A2"), 2));
+        var centro = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A2"), 2), Recarga.TODAS);
         assertTrue(centro.contains("<i>Horario · L-V 08:00-22:00 · S-D 10:00-14:00</i>"));
 
         assertEquals("L-V 08:00-22:00 · S-D 10:00-14:00", datos.punto("A2").horario());
@@ -183,6 +226,8 @@ class CargadoresTest {
         assertEquals("🚀 <b>Ultrarrápida · 350 kW</b>", Formato.clasePotencia(350));
         assertEquals("🔋 <b>Semirrápida · 22 kW</b>", Formato.clasePotencia(22));
         assertEquals("app", Formato.pagos(new java.util.LinkedHashSet<>(java.util.List.of("apps"))));
+        assertEquals("a&lt;b&amp;c o app", Formato.pagos(new java.util.LinkedHashSet<>(java.util.List.of("a<b&c", "apps"))),
+                "un código desconocido no rompe el HTML");
         assertEquals("Junto a cafetería y tienda", Formato.entorno("", java.util.List.of("cafe", "shop", "cafe")));
     }
 
@@ -198,15 +243,15 @@ class CargadoresTest {
         assertEquals(Margen.ALTO, Margen.de(1, true, true, true));
 
         var datos = cargadores();
-        assertEquals(Margen.ALTO, datos.punto("A1").margen(), "2 puntos, tarjeta, 24 h y registro reciente");
-        assertEquals(Margen.MEDIO, datos.punto("B2").margen(), "1 punto, tarjeta, registro reciente, sin horario");
+        assertEquals(Margen.ALTO, datos.punto("A1").margen(Recarga.TODAS), "2 puntos, tarjeta, 24 h y registro reciente");
+        assertEquals(Margen.MEDIO, datos.punto("B2").margen(Recarga.TODAS), "1 punto, tarjeta, registro reciente, sin horario");
         var avila = datos.punto("C1");
         assertFalse(avila.registroReciente());
-        assertEquals(Margen.BAJO, avila.margen(), "1 punto y tarjeta, pero registro de 2022");
-        var ficha = Formato.fichaCargador(new Cargadores.Resultado(avila, 90));
+        assertEquals(Margen.BAJO, avila.margen(Recarga.TODAS), "1 punto y tarjeta, pero registro de 2022");
+        var ficha = Formato.fichaCargador(new Cargadores.Resultado(avila, 90), Recarga.TODAS);
         assertTrue(ficha.contains("●○○ Margen bajo · 1 punto de carga"));
-        assertTrue(ficha.endsWith(" · sin revisar desde 2022</i>"), ficha);
-        assertFalse(Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1)).contains("sin revisar"));
+        assertTrue(ficha.endsWith(" · registro actualizado en 2022</i>"), ficha);
+        assertFalse(Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1), Recarga.TODAS).contains("registro"));
     }
 
     /**
@@ -235,5 +280,7 @@ class CargadoresTest {
         assertEquals("Eranovum E-Mobility", Cargadores.empresa("ERANOVUM E-MOBILITY, S.L."));
         assertEquals("Ajuntament d'Inca", Cargadores.empresa("AJUNTAMENT D'INCA"));
         assertEquals("Zunder", Cargadores.empresa("ZUNDER"));
+        assertEquals("Araba/Álava", Cargadores.capitalizar("ARABA/ÁLAVA"));
+        assertEquals("La Laguna", Cargadores.capitalizar("LA LAGUNA"));
     }
 }

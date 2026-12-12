@@ -98,18 +98,20 @@ final class Formato {
      * 📍 C. Alto del Retiro, Sn, 28051 Madrid           ← dirección
      * Horario · L-V 09:00-21:30 · S-D cerrado           ← horario (cursiva)
      * Pago con app o tarjeta RFID · Al aire libre       ← pago, entorno y, si el registro es
-     *                                                     antiguo, «sin revisar desde 2023» (cursiva)
+     *                                                     antiguo, el año en que se actualizó (cursiva)
      * </pre>
+     * En carga rápida, el margen y la capacidad se refieren a los puntos rápidos: «1 punto rápido de 4».
      * El indicador de {@link Margen} usa círculos tipográficos, no emojis, para no recargar la ficha.
+     * @param modo búsqueda a la que responde la ficha
      */
-    static String fichaCargador(Cargadores.Resultado resultado) {
+    static String fichaCargador(Cargadores.Resultado resultado, Recarga modo) {
         var p = resultado.punto();
+        var margen = p.margen(modo);
         var texto = new StringBuilder(html(nombreVisible(p))).append("</b>\n").append(clasePotencia(p.potenciaMaxKw()));
         if (Double.isFinite(resultado.distanciaKm())) texto.append(" · a ").append(km(resultado.distanciaKm()));
         var conectores = conectores(p.conectores());
         if (!conectores.isEmpty()) texto.append("\n").append(String.join(" · ", conectores));
-        texto.append("\n").append(p.margen().puntos).append(' ').append(p.margen().etiqueta).append(" · ")
-                .append(p.puntos()).append(p.puntos() == 1 ? " punto de carga" : " puntos de carga");
+        texto.append("\n").append(margen.puntos).append(' ').append(margen.etiqueta).append(" · ").append(capacidad(p, modo));
         if (!p.operador().isBlank() && !p.operador().equalsIgnoreCase(p.nombre())) {
             texto.append(" · ").append(html(p.operador()));
         }
@@ -127,10 +129,19 @@ final class Formato {
         if (!entorno.isBlank()) extra.add(entorno);
         // Un registro antiguo explica un margen más bajo; va en la misma línea para no alargar la ficha.
         if (p.actualizado() != null && !p.registroReciente()) {
-            extra.add("sin revisar desde " + p.actualizado().atZone(MADRID).getYear());
+            extra.add((extra.isEmpty() ? "Registro" : "registro") + " actualizado en "
+                    + p.actualizado().atZone(MADRID).getYear());
         }
         if (!extra.isEmpty()) texto.append("\n<i>").append(String.join(" · ", extra)).append("</i>");
         return texto.toString();
+    }
+
+    /** Puntos de carga del sitio; en carga rápida, cuántos son rápidos si no lo son todos. */
+    private static String capacidad(PuntoRecarga p, Recarga modo) {
+        if (modo == Recarga.RAPIDA && p.puntosRapidos() < p.puntos()) {
+            return p.puntosRapidos() + (p.puntosRapidos() == 1 ? " punto rápido de " : " puntos rápidos de ") + p.puntos();
+        }
+        return p.puntos() + (p.puntos() == 1 ? " punto de carga" : " puntos de carga");
     }
 
     /**
@@ -201,9 +212,12 @@ final class Formato {
         return lineas;
     }
 
-    /** Formas de pago legibles y sin repetir, en una frase: «app, tarjeta RFID o tarjeta bancaria». */
+    /**
+     * Formas de pago legibles y sin repetir, en una frase: «app, tarjeta RFID o tarjeta bancaria». Un
+     * código desconocido se muestra tal cual, escapado para el HTML de Telegram.
+     */
     static String pagos(Set<String> codigos) {
-        var nombres = new ArrayList<String>(new LinkedHashSet<>(codigos.stream().map(c -> PAGOS.getOrDefault(c, c)).toList()));
+        var nombres = new ArrayList<String>(new LinkedHashSet<>(codigos.stream().map(c -> PAGOS.getOrDefault(c, html(c))).toList()));
         if (nombres.size() <= 1) return String.join("", nombres);
         return String.join(", ", nombres.subList(0, nombres.size() - 1)) + " o " + nombres.getLast();
     }

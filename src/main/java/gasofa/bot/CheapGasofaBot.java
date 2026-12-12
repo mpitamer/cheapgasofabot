@@ -65,6 +65,12 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
     /** Distancia a partir de la cual el listado de cargadores avisa de que ha ampliado la búsqueda. */
     private static final double RADIO_CERCANO_KM = 5;
 
+    /**
+     * Longitud máxima de una búsqueda por texto. Sobra para cualquier municipio y evita que un texto
+     * enorme, al repetirlo en la respuesta, supere los 4096 caracteres que admite Telegram.
+     */
+    private static final int MAX_CONSULTA = 100;
+
     private static final String PREFIJO_MODO = "modo:";
     private static final String PREFIJO_MODO_ANTIGUO = "fuel:";
     private static final String PREFIJO_UBICACION = "ubic:";
@@ -82,7 +88,7 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
             🔌 Coches eléctricos
             ⚡ /cargadores muestra los 3 puntos de recarga más cercanos y /cargarapida solo los de 50 kW o más. Amplío la búsqueda lo necesario para encontrar siempre 3.
             🔋 Verás la potencia, los conectores, el operador, el horario y cómo pagar. Los datos oficiales aún no incluyen precios.
-            ●●● El margen resume cuánto puedes confiar en cargar al llegar: suman los puntos de carga (más puntos, menos riesgo de encontrarlos ocupados o averiados), el pago con tarjeta, abrir 24 h y que el operador haya revisado el registro en los dos últimos años.
+            ●●● El margen resume cuánto puedes confiar en cargar al llegar: suman los puntos de carga (más puntos, menos riesgo de encontrarlos ocupados o averiados), el pago con tarjeta, abrir 24 h y que el operador haya actualizado el registro en los dos últimos años. En carga rápida solo cuentan los puntos de 50 kW o más.
 
             🔄 Los botones de cada listado cambian de carburante o de tipo de carga sin repetir la búsqueda. Pulsa «🗺️ Obtener ubicación» para ver el punto en el mapa.
             💡 También puedes buscar directamente: /gasolina95 28013 o /cargarapida Zaragoza.""";
@@ -293,6 +299,10 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
             consulta = partes[1];
         }
         if (!mensaje.hasLocation() && consulta.isBlank()) return;
+        if (consulta.length() > MAX_CONSULTA) {
+            enviar(chat, "✂️ Ese texto es demasiado largo. Escribe solo una localidad, municipio o código postal, o comparte tu ubicación 📍.");
+            return;
+        }
         String aviso = noDisponible(modo);
         if (aviso != null) {
             enviar(chat, "⏳ " + aviso);
@@ -380,21 +390,17 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
      * modo, a la distancia que haga falta, avisando si se ha ampliado la búsqueda. La primera fila
      * alterna entre todos los cargadores y solo carga rápida; la última vuelve a las gasolineras.
      *
-     * <p>En las búsquedas por texto, el lugar se sitúa con sus propios puntos de recarga y, si no
-     * tiene ninguno (un pueblo sin cargadores), con sus gasolineras; así también se encuentran los
-     * cargadores más cercanos a localidades que no tienen.
+     * <p>En las búsquedas por texto, el lugar se sitúa con sus gasolineras o, si no tiene
+     * ninguna, con sus propios puntos de recarga (véase {@link Lugar#resolver}).
+     * El listado indica el lugar y su provincia, y avisa si ha supuesto una errata.
      */
     private Listado listadoCargadores(Busqueda busqueda, Recarga modo, String clave) {
         var estado = cargadores.get();
         var datos = estado.datos();
-        Geo.Coordenadas origen;
-        if (busqueda.latitud() != null) {
-            origen = new Geo.Coordenadas(busqueda.latitud(), busqueda.longitud());
-        } else {
-            origen = datos.centro(busqueda.lugar());
-            var catalogo = precios.get().datos();
-            if (origen == null && catalogo != null) origen = catalogo.centro(busqueda.lugar());
-        }
+        boolean porTexto = busqueda.latitud() == null;
+        var lugar = porTexto ? Lugar.resolver(busqueda.lugar(), datos, precios.get().datos()) : null;
+        var origen = !porTexto ? new Geo.Coordenadas(busqueda.latitud(), busqueda.longitud())
+                : lugar == null ? null : lugar.centro();
         var resultados = origen == null ? List.<Cargadores.Resultado>of()
                 : datos.cercanos(origen.latitud(), origen.longitud(), modo);
 
@@ -402,8 +408,11 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
                 ? "⚡ <b>Carga rápida (50 kW o más) · Los más cercanos</b>"
                 : "🔌 <b>Cargadores eléctricos · Los más cercanos</b>");
         if (!estado.aviso().isEmpty()) texto.append("\n⚠️ <i>").append(estado.aviso()).append("</i>");
-        if (busqueda.latitud() == null && origen != null) {
-            texto.append("\n<i>Alrededor de «").append(Formato.html(busqueda.lugar())).append("»</i>");
+        if (lugar != null) {
+            texto.append("\n<i>").append(lugar.corrige(busqueda.lugar())
+                            ? "No encuentro «" + Formato.html(busqueda.lugar()) + "». Te muestro los alrededores de "
+                            : "Alrededor de ")
+                    .append(Formato.html(lugar.descripcion())).append("</i>");
         }
         if (!resultados.isEmpty() && resultados.getLast().distanciaKm() > RADIO_CERCANO_KM) {
             texto.append("\n<i>Hay pocos puntos cerca: he ampliado la búsqueda hasta ")
@@ -414,7 +423,7 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
         for (var resultado : resultados) {
             int numero = filas.size() + 1;
             texto.append("\n\n").append(Formato.MEDALLAS[numero - 1]).append(" <b>").append(numero).append(". ")
-                    .append(Formato.fichaCargador(resultado));
+                    .append(Formato.fichaCargador(resultado, modo));
             filas.add(new InlineKeyboardRow(botonMapa(numero, PREFIJO_CARGADOR + resultado.punto().id())));
         }
         if (origen == null) {
