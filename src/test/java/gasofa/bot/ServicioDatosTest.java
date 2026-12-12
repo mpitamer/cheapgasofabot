@@ -6,6 +6,9 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -17,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * local y una caché independiente en cada prueba.
  */
 class ServicioDatosTest {
+    /** Reloj fijo, para que las fechas de las pruebas no dependan del día en que se ejecutan. */
+    private static final Clock RELOJ = Clock.fixed(Instant.parse("2026-12-12T18:00:00Z"), ZoneOffset.UTC);
+
     @TempDir Path carpeta;
 
     @Test void conservaLaUltimaCopiaTrasFallosYSeRecupera() throws Exception {
@@ -33,7 +39,7 @@ class ServicioDatosTest {
         servidor.start();
         var ruta = carpeta.resolve("descarga.json");
         var uri = URI.create("http://127.0.0.1:" + servidor.getAddress().getPort());
-        try (var servicio = ServicioDatos.carburantes(ruta, uri)) {
+        try (var servicio = ServicioDatos.carburantes(ruta, uri, RELOJ)) {
             Files.writeString(ruta, "{");
             servicio.cargarCopia();
             servicio.refrescar();
@@ -55,7 +61,7 @@ class ServicioDatosTest {
                 assertTrue(servicio.actual().aviso().contains("últimos datos"));
                 assertEquals(valido, Files.readString(ruta));
             }
-            try (var reinicio = ServicioDatos.carburantes(ruta, uri)) {
+            try (var reinicio = ServicioDatos.carburantes(ruta, uri, RELOJ)) {
                 reinicio.cargarCopia();
                 assertEquals("lunes", reinicio.actual().datos().fecha);
                 assertFalse(reinicio.actual().aviso().isBlank());
@@ -86,7 +92,7 @@ class ServicioDatosTest {
         servidor.start();
         String fila = "{\"Latitud\":\"40\",\"Longitud (WGS84)\":\"-3\",\"Precio Gasoleo A\":\"1,5\",\"IDEESS\":\"%d\"}";
         try (var servicio = ServicioDatos.carburantes(carpeta.resolve("descarga.json"),
-                URI.create("http://127.0.0.1:" + servidor.getAddress().getPort()))) {
+                URI.create("http://127.0.0.1:" + servidor.getAddress().getPort()), RELOJ)) {
             cuerpo.set(catalogo("10/12/2026 12:00:00", 4, fila));
             assertTrue(servicio.refrescar());
             var vigente = servicio.actual().datos();
@@ -102,6 +108,61 @@ class ServicioDatosTest {
             cuerpo.set(catalogo("10/12/2026 13:00:00", 3, fila));
             assertTrue(servicio.refrescar());
             assertEquals("10/12/2026 13:00:00", servicio.actual().datos().fecha);
+        } finally {
+            servidor.stop(0);
+        }
+    }
+
+    /**
+     * Una descarga sin fecha, con fecha futura o imposible no sustituye a otra fechada: sin esa
+     * referencia se aceptaría después una versión antigua, y con una futura se rechazarían todas las
+     * correctas. Se conservan los datos, el archivo y la copia que se lee al reiniciar.
+     */
+    @Test void unaFechaPerdidaOFuturaNoRompeLaProteccion() throws Exception {
+        var cuerpo = new AtomicReference<String>();
+        var servidor = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        servidor.createContext("/", intercambio -> {
+            byte[] bytes = cuerpo.get().getBytes(StandardCharsets.UTF_8);
+            try (intercambio) {
+                intercambio.sendResponseHeaders(200, bytes.length);
+                intercambio.getResponseBody().write(bytes);
+            }
+        });
+        servidor.start();
+        String fila = "{\"Latitud\":\"40\",\"Longitud (WGS84)\":\"-3\",\"Precio Gasoleo A\":\"1,5\",\"IDEESS\":\"%d\"}";
+        var ruta = carpeta.resolve("descarga.json");
+        var uri = URI.create("http://127.0.0.1:" + servidor.getAddress().getPort());
+        try (var servicio = ServicioDatos.carburantes(ruta, uri, RELOJ)) {
+            String base = catalogo("11/12/2026 10:00:00", 3, fila);
+            cuerpo.set(base);
+            assertTrue(servicio.refrescar());
+            var vigente = servicio.actual().datos();
+            for (String rechazada : new String[]{
+                    catalogo("?", 3, fila), catalogo("10/12/2026 09:00:00", 3, fila), catalogo("31/02/2026 10:00:00", 3, fila),
+                    catalogo("12/12/2027 10:00:00", 3, fila), catalogo("12/12/2026 10:00:00", 1, fila)}) {
+                cuerpo.set(rechazada);
+                assertFalse(servicio.refrescar(), rechazada);
+                assertSame(vigente, servicio.actual().datos());
+                assertFalse(servicio.actual().aviso().isEmpty());
+                assertEquals(base, Files.readString(ruta));
+            }
+            try (var reinicio = ServicioDatos.carburantes(ruta, uri, RELOJ)) {
+                reinicio.cargarCopia();
+                assertEquals("11/12/2026 10:00:00", reinicio.actual().datos().fecha);
+            }
+            cuerpo.set(catalogo("12/12/2026 10:00:00", 2, fila));
+            assertTrue(servicio.refrescar(), "dos de tres supera la mitad");
+            assertTrue(servicio.actual().aviso().isEmpty());
+            cuerpo.set(catalogo("12/12/2026 11:00:00", 1, fila));
+            assertTrue(servicio.refrescar(), "justo la mitad se admite");
+
+            // Una copia guardada con fecha futura bloquearía las descargas correctas: no se carga.
+            Files.writeString(ruta, catalogo("12/12/2027 10:00:00", 3, fila));
+            try (var reinicio = ServicioDatos.carburantes(ruta, uri, RELOJ)) {
+                reinicio.cargarCopia();
+                assertNull(reinicio.actual().datos());
+                assertTrue(reinicio.refrescar());
+            }
         } finally {
             servidor.stop(0);
         }
@@ -135,7 +196,7 @@ class ServicioDatosTest {
         });
         servidor.start();
         var ruta = carpeta.resolve("electrolineras.xml.gz");
-        try (var servicio = ServicioDatos.cargadores(ruta, URI.create("http://127.0.0.1:" + servidor.getAddress().getPort()))) {
+        try (var servicio = ServicioDatos.cargadores(ruta, URI.create("http://127.0.0.1:" + servidor.getAddress().getPort()), RELOJ)) {
             assertNull(servicio.actual().datos());
             assertTrue(servicio.actual().aviso().contains("puntos de recarga"));
             cuerpo.set(CargadoresTest.xml("2026-12-11T13:00:00+01:00", sitios(4)));
@@ -144,7 +205,7 @@ class ServicioDatosTest {
             assertEquals(4, servicio.actual().datos().tamano());
             assertTrue(Files.isRegularFile(ruta));
             assertEquals(0x1f, Files.readAllBytes(ruta)[0] & 0xff, "la copia se guarda comprimida, tal como llega");
-            try (var reinicio = ServicioDatos.cargadores(ruta, URI.create("http://127.0.0.1:1"))) {
+            try (var reinicio = ServicioDatos.cargadores(ruta, URI.create("http://127.0.0.1:1"), RELOJ)) {
                 reinicio.cargarCopia();
                 assertEquals(4, reinicio.actual().datos().tamano(), "y se lee al arrancar");
             }

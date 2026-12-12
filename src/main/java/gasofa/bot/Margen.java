@@ -9,11 +9,13 @@ import java.time.Duration;
  * balde:
  * <ul>
  *   <li><b>Puntos de carga</b> (la señal de más peso): con varios, una avería o un coche cargando no
- *       te dejan sin opción. 2 o 3 puntos suman 1; 4 o más suman 2.</li>
+ *       te dejan sin opción. 2 o 3 puntos suman 1; 4 o más suman 2. En una búsqueda de
+ *       carga rápida solo cuentan los puntos rápidos.</li>
  *   <li><b>Pago con tarjeta bancaria</b>: se puede cargar sin app ni registro previo. Suma 1.</li>
  *   <li><b>Abierto 24 h todos los días</b>: no depende de la hora de llegada. Suma 1.</li>
  *   <li><b>Registro actualizado</b> en los últimos {@value #MESES_REGISTRO_RECIENTE} meses: un
- *       registro que el operador no revisa desde hace años es menos fiable. Suma 1.</li>
+ *       registro que el operador no toca desde hace años es menos fiable (aunque uno reciente no
+ *       implica que alguien haya revisado el cargador). Suma 1.</li>
  * </ul>
  * Con 3 puntos o más el margen es alto, con 2 es medio y con menos, bajo.
  *
@@ -24,7 +26,7 @@ enum Margen {
     MEDIO("●●○", "Margen medio"),
     ALTO("●●●", "Margen alto");
 
-    /** Antigüedad máxima, en meses, de un registro que se considera revisado recientemente. */
+    /** Antigüedad máxima, en meses, de un registro que se considera reciente. */
     static final int MESES_REGISTRO_RECIENTE = 24;
     /** {@link #MESES_REGISTRO_RECIENTE} expresado como duración (meses de 30 días). */
     static final Duration REGISTRO_RECIENTE = Duration.ofDays(30L * MESES_REGISTRO_RECIENTE);
@@ -41,7 +43,7 @@ enum Margen {
 
     /**
      * Calcula el margen a partir de las señales oficiales.
-     * @param puntosDeCarga vehículos que pueden cargar a la vez
+     * @param puntosDeCarga vehículos que pueden cargar a la vez en el modo buscado
      * @param pagoConTarjeta si admite tarjeta bancaria
      * @param abierto24h si abre las 24 horas todos los días
      * @param registroReciente si el operador ha actualizado el registro hace poco

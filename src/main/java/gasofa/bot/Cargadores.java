@@ -34,6 +34,11 @@ final class Cargadores implements ServicioDatos.Datos {
     /** Puntos que se muestran en cada listado. */
     static final int MAX_RESULTADOS = 3;
     /**
+     * Bytes que puede ocupar un identificador para caber en un botón de Telegram (64) con su prefijo.
+     * Los actuales no pasan de 20; uno más largo se sustituye por otro derivado y estable.
+     */
+    private static final int MAX_BYTES_ID = 58;
+    /**
      * Kilómetros por grado de latitud, redondeado a la baja. La diferencia de latitud multiplicada
      * por este valor nunca supera la distancia real, así que sirve para descartar puntos sin
      * calcular la distancia completa.
@@ -116,7 +121,10 @@ final class Cargadores implements ServicioDatos.Datos {
                         pila.push(nombre);
                     }
                     case "refillPoint" -> {
-                        if (sitio != null) sitio.puntos++;
+                        if (sitio != null) {
+                            sitio.puntos++;
+                            sitio.puntoRapido = false;
+                        }
                         pila.push(nombre);
                     }
                     case "connector" -> {
@@ -136,7 +144,7 @@ final class Cargadores implements ServicioDatos.Datos {
             } else if (evento == XMLStreamConstants.END_ELEMENT) {
                 String nombre = pila.pop();
                 if (nombre.equals("connector") && conector != null) {
-                    if (sitio != null) sitio.conectores.add(conector.construir());
+                    if (sitio != null) sitio.anadir(conector.construir());
                     conector = null;
                 } else if (nombre.equals("energyInfrastructureSite") && sitio != null) {
                     var punto = sitio.construir(publicado);
@@ -226,12 +234,24 @@ final class Cargadores implements ServicioDatos.Datos {
         double longitud = Double.NaN;
         Instant actualizado;
         int puntos;
+        int puntosRapidos;
+        /** Si el punto de carga que se está leyendo ya se ha contado como rápido. */
+        boolean puntoRapido;
         final List<PuntoRecarga.Conector> conectores = new ArrayList<>();
         final Set<String> pagos = new LinkedHashSet<>();
         final List<String> servicios = new ArrayList<>();
 
         Borrador(String id) {
             this.id = id == null ? "" : id.strip();
+        }
+
+        /** Añade un conector y, si es el primero rápido de su punto de carga, lo cuenta. */
+        void anadir(PuntoRecarga.Conector conector) {
+            conectores.add(conector);
+            if (!puntoRapido && Recarga.RAPIDA.admite(conector.potenciaKw())) {
+                puntoRapido = true;
+                puntosRapidos++;
+            }
         }
 
         /** Las líneas de dirección llegan como «Dirección: …», «Municipio: …», «Provincia: …». */
@@ -250,7 +270,7 @@ final class Cargadores implements ServicioDatos.Datos {
         /**
          * Valida y crea el punto. Descarta sitios sin coordenadas válidas o sin conectores. Repone
          * el cero inicial de los códigos postales que la fuente publica como número (7011 → 07011),
-         * resume el horario y calcula el {@link Margen}.
+         * resume el horario y comprueba si el registro es reciente.
          * @param publicado fecha de publicación del conjunto, referencia para saber si el registro
          *                  es reciente (así el resultado no depende del reloj del equipo)
          */
@@ -260,7 +280,7 @@ final class Cargadores implements ServicioDatos.Datos {
             }
             boolean sinCeroInicial = cp.length() == 4 && cp.chars().allMatch(Character::isDigit);
             String codigo = sinCeroInicial ? "0" + cp : cp;
-            String identificador = id.isEmpty()
+            String identificador = id.isEmpty() || id.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES_ID
                     ? UUID.nameUUIDFromBytes((latitud + "|" + longitud + "|" + nombre).getBytes(StandardCharsets.UTF_8)).toString()
                     : id;
             double maxima = 0;
@@ -271,11 +291,9 @@ final class Cargadores implements ServicioDatos.Datos {
             int capacidad = Math.max(puntos, 1);
             boolean reciente = actualizado != null && publicado != null
                     && Duration.between(actualizado, publicado).compareTo(Margen.REGISTRO_RECIENTE) <= 0;
-            var margen = Margen.de(capacidad, pagos.contains("creditCard") || pagos.contains("debitCard"),
-                    resumen.equals(ABIERTO_SIEMPRE), reciente);
             return new PuntoRecarga(identificador, legible[0], empresa, legible[1], municipio.intern(),
-                    provincia.intern(), codigo, resumen, latitud, longitud, capacidad, conectores,
-                    pagos, tipoSitio, servicios, maxima, actualizado, reciente, margen);
+                    provincia.intern(), codigo, resumen, latitud, longitud, capacidad, puntosRapidos, conectores,
+                    pagos, tipoSitio, servicios, maxima, actualizado, reciente);
         }
     }
 
@@ -332,17 +350,17 @@ final class Cargadores implements ServicioDatos.Datos {
         for (var palabra : texto.toLowerCase(Locale.ROOT).split(" ")) {
             if (!resultado.isEmpty()) resultado.append(' ');
             if (palabra.isEmpty()) continue;
-            if (!primera && ENLACES.contains(palabra)) {
-                resultado.append(palabra);
+            if (ENLACES.contains(palabra)) {
+                resultado.append(primera ? Character.toUpperCase(palabra.charAt(0)) + palabra.substring(1) : palabra);
             } else if (palabra.length() <= 2 && palabra.chars().allMatch(Character::isLetter)) {
                 resultado.append(palabra.toUpperCase(Locale.ROOT));
             } else {
-                // Mayúscula al principio y tras guion, apóstrofo o punto: «e-mobility» → «E-Mobility».
+                // Mayúscula al principio y tras guion, apóstrofo, punto, paréntesis o barra: «e-mobility» → «E-Mobility».
                 // Las elisiones van en minúscula dentro del nombre: «Ajuntament d'Inca».
                 boolean inicio = primera || !(palabra.startsWith("d'") || palabra.startsWith("l'"));
                 for (char c : palabra.toCharArray()) {
                     resultado.append(inicio ? Character.toUpperCase(c) : c);
-                    inicio = c == '-' || c == '\'' || c == '.' || c == '(';
+                    inicio = c == '-' || c == '\'' || c == '.' || c == '(' || c == '/';
                 }
             }
             primera = false;
@@ -365,11 +383,13 @@ final class Cargadores implements ServicioDatos.Datos {
      *
      * <p>La fuente usa «00:00 - 00:00» de dos formas: en todos los días a la vez (sin horario
      * informado) y en algunos días de sitios que abren otros días (cerrado). En el primer caso se
-     * devuelve vacío, para no afirmar nada dudoso; en el segundo se indica «cerrado». Un texto sin
-     * el formato esperado se devuelve tal cual, y un resumen ya hecho no cambia.
+     * devuelve vacío, para no afirmar nada dudoso; en el segundo se indica «cerrado». Un día con
+     * varios tramos los conserva en orden («L 08:00-14:00 y 16:00-20:00»). Un texto sin el formato
+     * esperado se devuelve tal cual, y un resumen ya hecho no cambia.
      */
     static String resumirHorario(String texto) {
-        var porDia = new String[7];
+        var tramos = new ArrayList<SortedSet<String>>(7);
+        for (int i = 0; i < 7; i++) tramos.add(new TreeSet<>());
         var m = DIA_HORARIO.matcher(texto);
         boolean alguno = false;
         while (m.find()) {
@@ -383,12 +403,17 @@ final class Cargadores implements ServicioDatos.Datos {
             };
             String inicio = m.group(2).length() == 4 ? "0" + m.group(2) : m.group(2);
             String fin = m.group(3).length() == 4 ? "0" + m.group(3) : m.group(3);
-            if (inicio.equals("00:00") && (fin.equals("23:59") || fin.equals("24:00"))) porDia[dia] = "24 h";
-            else if (inicio.equals(fin)) porDia[dia] = CERRADO;
-            else porDia[dia] = inicio + "-" + fin;
+            if (inicio.equals("00:00") && (fin.equals("23:59") || fin.equals("24:00"))) tramos.get(dia).add("24 h");
+            else tramos.get(dia).add(inicio.equals(fin) ? CERRADO : inicio + "-" + fin);
             alguno = true;
         }
         if (!alguno) return texto.strip();
+        var porDia = new String[7];
+        for (int i = 0; i < 7; i++) {
+            var delDia = tramos.get(i);
+            if (delDia.size() > 1) delDia.remove(CERRADO);
+            if (!delDia.isEmpty()) porDia[i] = delDia.contains("24 h") ? "24 h" : String.join(" y ", delDia);
+        }
         if (Arrays.stream(porDia).allMatch(h -> h != null && h.equals(porDia[0]))) {
             return porDia[0].equals(CERRADO) ? "" : porDia[0].equals("24 h") ? ABIERTO_SIEMPRE : porDia[0] + " todos los días";
         }
@@ -452,10 +477,13 @@ final class Cargadores implements ServicioDatos.Datos {
 
     /**
      * Sitúa en el mapa un municipio o código postal a partir de sus propios puntos de recarga.
-     * @return centro del lugar, o null si no tiene ningún punto
+     * @return lugar, o null si ningún punto coincide con la calidad indicada
      */
-    Geo.Coordenadas centro(String consulta) {
-        return Geo.centro(lugares.mejorGrupo(consulta), PuntoRecarga::latitud, PuntoRecarga::longitud);
+    Lugar lugar(String consulta, IndiceLugares.Nivel nivel) {
+        String clave = IndiceLugares.normalizar(consulta);
+        return Lugar.de(lugares.grupo(consulta, nivel), nivel != IndiceLugares.Nivel.PARECIDO,
+                p -> (p.cp().equals(clave) ? clave + " " : "") + IndiceLugares.legible(p.municipio()),
+                PuntoRecarga::provincia, PuntoRecarga::latitud, PuntoRecarga::longitud);
     }
 
     /** Resuelve el identificador guardado en un botón de mapa; null si ya no existe. */
