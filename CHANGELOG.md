@@ -1,5 +1,9 @@
 # Historial de cambios
 
+## Sin publicar
+
+- `run.bat` en la raíz arranca el bot en Windows con un doble clic, sin escribir el comando de Java.
+
 ## 1.3.2 · 17/12/2026
 
 ### Fallos del servicio del Ministerio

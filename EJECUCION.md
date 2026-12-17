@@ -30,7 +30,7 @@ Si `.telegram-token` existe al compilar, el perfil Maven `token-local` lo incluy
 
 ## 3. Arrancar, comprobar y detener
 
-**Windows**
+**Windows.** Haz doble clic en `run.bat`, en la raíz del proyecto. Usa el Java de `JAVA_HOME` (o, si no está definido, el del sistema) y abre una ventana que puedes cerrar para detener el bot. Desde la consola, el equivalente es:
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" -jar .\target\cheapgasofabot.jar

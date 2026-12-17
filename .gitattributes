@@ -4,3 +4,4 @@ mvnw text eol=lf
 *.java text eol=lf
 *.md text eol=lf
 *.yml text eol=lf
+*.bat text eol=crlf
