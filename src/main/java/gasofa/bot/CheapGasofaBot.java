@@ -538,14 +538,22 @@ final class CheapGasofaBot implements LongPollingUpdateConsumer, AutoCloseable {
         enviarLugar(consulta, punto.latitud(), punto.longitud(), Formato.nombreVisible(punto), direccion);
     }
 
-    /** Responde al botón y envía el punto del mapa con su nombre y dirección. */
+    /**
+     * Responde al botón y envía el punto del mapa con su nombre y dirección. Si la respuesta al botón
+     * falla (por ejemplo, porque Telegram la considera caducada tras una espera), el mapa se envía
+     * igualmente: es lo que el usuario ha pedido.
+     */
     private void enviarLugar(CallbackQuery consulta, double lat, double lon, String titulo, String direccion)
             throws TelegramApiException {
         if (!(consulta.getMessage() instanceof Message mensaje)) {
             noLocalizado(consulta);
             return;
         }
-        ejecutar(AnswerCallbackQuery.builder().callbackQueryId(consulta.getId()).build());
+        try {
+            ejecutar(AnswerCallbackQuery.builder().callbackQueryId(consulta.getId()).build());
+        } catch (TelegramApiException e) {
+            LOG.log(System.Logger.Level.DEBUG, "No se pudo responder al botón del mapa ({0})", e.getClass().getSimpleName());
+        }
         ejecutar(SendVenue.builder().chatId(mensaje.getChatId()).latitude(lat).longitude(lon).title(titulo)
                 .address(direccion.isEmpty() ? "Dirección no disponible" : direccion).build());
     }

@@ -1,5 +1,23 @@
 # Historial de cambios
 
+## 1.3.2 · 17/12/2026
+
+### Fallos del servicio del Ministerio
+
+- El servicio de precios responde a veces con éxito pero sin estaciones utilizables, durante horas. El bot ya rechazaba esas respuestas y seguía con la última copia válida, pero escribía un aviso en la consola cada pocos minutos. Ahora lo registra al empezar, una vez por hora mientras dura (con el número de intentos) y al recuperarse. El aviso incluye cuántas filas llegaron y el motivo que indica el Ministerio, si lo da.
+- Los usuarios ya no ven «El servicio del Ministerio no responde» en cada listado por un fallo de minutos. Si la copia vigente tiene fecha, el listado indica su antigüedad cuando supera dos horas (tres días en los cargadores).
+- Un error grave durante una descarga (por ejemplo, falta de memoria) ya no detiene para siempre las actualizaciones.
+- Si no se puede borrar un archivo temporal de descarga, el fallo ya no oculta el motivo real; se borra al cerrar.
+
+### Arranque y botones
+
+- Sin conexión al arrancar (por ejemplo, al encender el equipo con el bot en el inicio automático), el bot reintenta en vez de cerrarse. Un token rechazado lo detiene con el error.
+- Se quita la marca BOM que el Bloc de notas puede añadir a `.telegram-token`.
+- El botón «Obtener ubicación» envía el mapa aunque Telegram no acepte la respuesta al botón.
+- La parada ordenada dispone de 30 segundos para terminar las respuestas y cerrar las descargas.
+- Las estaciones con coordenadas (0, 0) se descartan.
+- 32 pruebas.
+
 ## 1.3.1 · 12/12/2026
 
 Versión de correcciones, a partir de una auditoría del proyecto.

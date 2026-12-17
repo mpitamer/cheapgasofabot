@@ -356,6 +356,23 @@ class CheapGasofaBotTest {
         assertTrue(enviados.getFirst().getText().length() < 200);
     }
 
+    /** Si Telegram no acepta la respuesta al botón del mapa, el mapa se envía igualmente. */
+    @Test void enviaElMapaAunqueFalleLaRespuestaAlBoton() throws Exception {
+        var enviados = new ArrayList<Object>();
+        var cliente = (TelegramClient) Proxy.newProxyInstance(TelegramClient.class.getClassLoader(),
+                new Class<?>[]{TelegramClient.class}, (proxy, metodo, args) -> {
+                    if (args[0] instanceof AnswerCallbackQuery) throw new TelegramApiException("query is too old");
+                    enviados.add(args[0]);
+                    return null;
+                });
+        var catalogo = CatalogoTest.catalogo();
+        var cargadores = CargadoresTest.cargadores();
+        var bot = new CheapGasofaBot(cliente, () -> new ServicioDatos.Estado<>(catalogo, ""),
+                () -> new ServicioDatos.Estado<>(cargadores, ""), "cheap_bot");
+        bot.consume(pulsacion("carg:B2"));
+        assertEquals("Hub Autovía", assertInstanceOf(SendVenue.class, enviados.getLast()).getTitle());
+    }
+
     /** Si los cargadores aún no se han descargado, se avisa sin afectar a las gasolineras. */
     @Test void avisaSiLosCargadoresAunNoEstanDisponibles() throws Exception {
         var enviados = new ArrayList<SendMessage>();
