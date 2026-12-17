@@ -29,11 +29,18 @@ import java.util.zip.GZIPInputStream;
  * del otro por su contenido, de modo que los lectores no tienen que saberlo.
  *
  * <p><b>Frescura.</b> Se descarga con el intervalo de la configuración. Si un intento falla, se
- * reintenta antes (1, 2, 4, 8 y 16 minutos, sin superar el intervalo normal).
+ * reintenta antes (1, 2, 4, 8 y 16 minutos, sin superar el intervalo normal). Ningún error, ni
+ * siquiera uno grave de la máquina virtual, detiene los reintentos.
+ *
+ * <p><b>Registro.</b> Un fallo se registra la primera vez y, si persiste, una vez por hora con el
+ * número de intentos; la recuperación también se registra. Así una fuente que falla durante horas
+ * no llena la consola con un aviso cada pocos minutos.
  *
  * <p><b>Caídas de la fuente.</b> Se conserva en memoria y en disco la última copia válida, de modo
  * que el bot sigue respondiendo (incluso tras reiniciarse) con los datos más recientes que
- * consiguió. Se rechazan las descargas que no superan la validación, las que traen menos de la mitad
+ * consiguió. A los usuarios solo se les avisa si esa copia no tiene fecha; si la tiene, el bot
+ * indica su antigüedad cuando deja de ser reciente, sin alarmar por un fallo de unos minutos. Se
+ * rechazan las descargas que no superan la validación, las que traen menos de la mitad
  * de elementos que la copia vigente (respuesta incompleta), las publicadas antes que ella, las que
  * no indican la fecha si ella la tenía (no se podría saber si son anteriores) y las que tienen una
  * fecha futura (harían rechazar después todas las correctas).
@@ -107,8 +114,14 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private final ScheduledExecutorService tarea;
-    /** Intentos fallidos seguidos; solo lo usa el hilo de descarga. */
+    /** Pausa mínima entre dos registros del mismo fallo persistente. */
+    private static final Duration REPETIR_REGISTRO = Duration.ofHours(1);
+
+    /** Intentos fallidos seguidos; lo usan el hilo de descarga y las pruebas, nunca a la vez. */
     private int fallosSeguidos;
+    /** Momento del primer fallo de la racha actual y del último registro. */
+    private Instant primerFallo;
+    private Instant ultimoRegistro;
     private volatile Estado<T> estado;
 
     ServicioDatos(Config<T> config, Clock reloj) {
@@ -182,11 +195,25 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
      * ha fallado (1, 2, 4, 8, 16 minutos…, sin superar el intervalo normal).
      */
     private void ciclo() {
-        fallosSeguidos = refrescar() ? 0 : fallosSeguidos + 1;
+        try {
+            refrescar();
+        } catch (Throwable e) {
+            // Un error grave (por ejemplo, falta de memoria) no debe cancelar las actualizaciones.
+            anotarFallo(e);
+        } finally {
+            programarSiguiente();
+        }
+    }
+
+    private void programarSiguiente() {
         long minutosNormal = config.intervalo().toMinutes();
         long minutos = fallosSeguidos == 0 ? minutosNormal
                 : Math.min(minutosNormal, 1L << Math.min(fallosSeguidos - 1, 4));
-        if (!tarea.isShutdown()) tarea.schedule(this::ciclo, minutos, TimeUnit.MINUTES);
+        try {
+            if (!tarea.isShutdown()) tarea.schedule(this::ciclo, minutos, TimeUnit.MINUTES);
+        } catch (RejectedExecutionException e) {
+            // El servicio se está cerrando: no hay más descargas que programar.
+        }
     }
 
     /**
@@ -198,7 +225,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
             try {
                 T copia = config.lector().leer(cache);
                 rechazarFechaFutura(copia);
-                estado = new Estado<>(copia, config.textos().copiaGuardada());
+                estado = new Estado<>(copia, copia.publicado() == null ? config.textos().copiaGuardada() : "");
             } catch (IOException | RuntimeException e) {
                 LOG.log(System.Logger.Level.WARNING, "Copia local de {0} ilegible: {1}", config.nombre(), e.getMessage());
             }
@@ -250,7 +277,13 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
                         config.nombre(), e.getMessage());
             }
         } finally {
-            Files.deleteIfExists(temporal);
+            try {
+                Files.deleteIfExists(temporal);
+            } catch (IOException e) {
+                // En Windows, una descarga cancelada puede tener aún el archivo abierto. No debe ocultar
+                // el motivo del fallo: se borrará en el próximo arranque.
+                temporal.toFile().deleteOnExit();
+            }
         }
     }
 
@@ -309,15 +342,44 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     boolean refrescar() {
         try {
             actualizar();
+            if (fallosSeguidos > 0) {
+                LOG.log(System.Logger.Level.INFO, "{0} actualizado de nuevo tras {1} intentos fallidos",
+                        config.nombre(), fallosSeguidos);
+            }
+            fallosSeguidos = 0;
             return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException e) {
-            var anterior = estado.datos();
-            estado = new Estado<>(anterior, anterior == null ? config.textos().sinDatos() : config.textos().caido());
-            LOG.log(System.Logger.Level.WARNING, "No se pudo actualizar {0}: {1}", config.nombre(), e.getMessage());
+            anotarFallo(e);
         }
         return false;
+    }
+
+    /**
+     * Mantiene los datos vigentes, ajusta el aviso para los usuarios y registra el fallo sin repetirlo
+     * más de una vez por hora.
+     */
+    private void anotarFallo(Throwable e) {
+        var anterior = estado.datos();
+        String aviso = anterior == null ? config.textos().sinDatos()
+                : anterior.publicado() == null ? config.textos().caido() : "";
+        estado = new Estado<>(anterior, aviso);
+        var ahora = reloj.instant();
+        if (fallosSeguidos++ == 0) {
+            primerFallo = ahora;
+            ultimoRegistro = ahora;
+            LOG.log(System.Logger.Level.WARNING, "No se pudo actualizar {0}: {1}. Se sigue usando la última copia "
+                    + "válida y se reintentará.", config.nombre(), motivo(e));
+        } else if (!ahora.isBefore(ultimoRegistro.plus(REPETIR_REGISTRO))) {
+            ultimoRegistro = ahora;
+            LOG.log(System.Logger.Level.WARNING, "{0} sigue sin actualizarse desde hace {1} ({2} intentos): {3}",
+                    config.nombre(), Formato.duracion(Duration.between(primerFallo, ahora)), fallosSeguidos, motivo(e));
+        }
+    }
+
+    private static String motivo(Throwable e) {
+        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
 
     /**

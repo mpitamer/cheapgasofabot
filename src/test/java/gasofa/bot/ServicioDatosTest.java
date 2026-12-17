@@ -143,7 +143,7 @@ class ServicioDatosTest {
                 cuerpo.set(rechazada);
                 assertFalse(servicio.refrescar(), rechazada);
                 assertSame(vigente, servicio.actual().datos());
-                assertFalse(servicio.actual().aviso().isEmpty());
+                assertTrue(servicio.actual().aviso().isEmpty(), "datos con fecha: el bot avisa de su antigüedad, no del fallo");
                 assertEquals(base, Files.readString(ruta));
             }
             try (var reinicio = ServicioDatos.carburantes(ruta, uri, RELOJ)) {
@@ -166,6 +166,18 @@ class ServicioDatosTest {
         } finally {
             servidor.stop(0);
         }
+    }
+
+    /**
+     * El Ministerio responde a veces con HTTP 200 y una lista sin estaciones utilizables. Se rechaza
+     * explicando cuántas filas llegaron y lo que indica el propio Ministerio.
+     */
+    @Test void explicaPorQueRechazaUnCatalogoSinEstaciones() {
+        var error = assertThrows(java.io.IOException.class, () -> Catalogo.leer(new java.io.StringReader("""
+                {"Fecha":"17/12/2026 20:10:00","ListaEESSPrecio":[{"Latitud":"","Longitud (WGS84)":""}],
+                 "ResultadoConsulta":"Error al consultar los precios"}""")));
+        assertTrue(error.getMessage().contains("1 filas recibidas"), error.getMessage());
+        assertTrue(error.getMessage().contains("Error al consultar los precios"), error.getMessage());
     }
 
     /**
@@ -213,7 +225,7 @@ class ServicioDatosTest {
             cuerpo.set(CargadoresTest.xml("2026-12-12T13:00:00+01:00", sitios(1)));
             assertFalse(servicio.refrescar(), "un punto de cuatro es una descarga incompleta");
             assertEquals(4, servicio.actual().datos().tamano());
-            assertTrue(servicio.actual().aviso().contains("últimos datos"));
+            assertEquals("", servicio.actual().aviso(), "datos con fecha: el bot avisa de su antigüedad, no del fallo");
         } finally {
             servidor.stop(0);
         }

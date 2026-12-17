@@ -75,16 +75,20 @@ final class Catalogo implements ServicioDatos.Datos {
         var json = new JsonReader(reader);
         try {
             String fecha = "";
+            String resultado = "";
+            int filas = 0;
             List<Gasolinera> estaciones = null;
             json.beginObject();
             while (json.hasNext()) {
                 switch (json.nextName()) {
                     case "Fecha" -> fecha = texto(JsonParser.parseReader(json));
+                    case "ResultadoConsulta" -> resultado = texto(JsonParser.parseReader(json));
                     case "ListaEESSPrecio" -> {
                         estaciones = new ArrayList<>();
                         json.beginArray();
                         while (json.hasNext()) {
                             var fila = JsonParser.parseReader(json);
+                            filas++;
                             if (fila.isJsonObject()) {
                                 var g = gasolinera(fila.getAsJsonObject());
                                 if (g != null) estaciones.add(g);
@@ -96,8 +100,12 @@ final class Catalogo implements ServicioDatos.Datos {
                 }
             }
             json.endObject();
-            if (estaciones == null) throw new IOException("Falta ListaEESSPrecio");
-            if (estaciones.isEmpty()) throw new IOException("Catálogo sin estaciones válidas");
+            // El Ministerio explica sus fallos en ResultadoConsulta («OK» si todo va bien).
+            String explicacion = resultado.isEmpty() || resultado.equalsIgnoreCase("OK") ? "" : " (el Ministerio indica: «" + resultado + "»)";
+            if (estaciones == null) throw new IOException("Falta ListaEESSPrecio" + explicacion);
+            if (estaciones.isEmpty()) {
+                throw new IOException("Catálogo sin estaciones válidas: " + filas + " filas recibidas" + explicacion);
+            }
             return new Catalogo(estaciones, fecha);
         } catch (JsonParseException | IllegalStateException e) {
             throw new IOException("Formato de catálogo incorrecto", e);
@@ -111,7 +119,8 @@ final class Catalogo implements ServicioDatos.Datos {
     private static Gasolinera gasolinera(JsonObject obj) {
         double lat = coordenada(obj, "Latitud");
         double lon = coordenada(obj, "Longitud (WGS84)");
-        if (!Geo.validas(lat, lon)) return null; // también descarta NaN
+        // También descarta NaN y (0, 0), el valor que dejan algunas fichas sin coordenadas.
+        if (!Geo.validas(lat, lon) || (lat == 0 && lon == 0)) return null;
         var precios = new EnumMap<Combustible, BigDecimal>(Combustible.class);
         for (var tipo : Combustible.values()) {
             String valor = campo(obj, tipo.campo);

@@ -4,11 +4,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.telegram.telegrambots.client.okhttp.OkHttpTelegramClient;
 import org.telegram.telegrambots.longpolling.TelegramBotsLongPollingApplication;
 import org.telegram.telegrambots.meta.api.methods.GetMe;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiRequestException;
+import org.telegram.telegrambots.meta.generics.TelegramClient;
 
 /**
  * Punto de entrada del JAR. Obtiene el token, conecta el cliente de Telegram con los servicios de
@@ -19,6 +23,9 @@ import org.telegram.telegrambots.meta.api.methods.GetMe;
 public final class GasofaPpal {
     /** Nombre del archivo con el token, tanto en el directorio de trabajo como dentro del JAR. */
     private static final String ARCHIVO_TOKEN = ".telegram-token";
+    /** Espera máxima entre dos intentos de conectar con Telegram al arrancar. */
+    private static final Duration ESPERA_MAXIMA_CONEXION = Duration.ofMinutes(5);
+    private static final System.Logger LOG = System.getLogger(GasofaPpal.class.getName());
 
     private GasofaPpal() {}
 
@@ -33,32 +40,66 @@ public final class GasofaPpal {
     public static void main(String[] args) throws Exception {
         String token = leerToken();
         var cliente = new OkHttpTelegramClient(token);
-        var log = System.getLogger(GasofaPpal.class.getName());
         var detener = new CountDownLatch(1);
         var cerrado = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             detener.countDown();
             try {
-                cerrado.await(15, TimeUnit.SECONDS);
+                // Margen para dejar de recibir mensajes (hasta 10 s), terminar las respuestas en
+                // curso (hasta 15 s) y cerrar las descargas.
+                cerrado.await(30, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }, "parada-ordenada"));
         try (var precios = ServicioDatos.carburantes(Path.of("descarga.json"));
              var cargadores = ServicioDatos.cargadores(Path.of("electrolineras.xml.gz"))) {
-            String nombre = cliente.execute(new GetMe()).getUserName();
+            String nombre = conectar(cliente, detener, Duration.ofSeconds(5));
+            if (nombre == null) return;
             precios.iniciar();
             cargadores.iniciar();
             // El orden de cierre importa: primero deja de recibir mensajes y después termina los pendientes.
             try (var bot = new CheapGasofaBot(cliente, precios::actual, cargadores::actual, nombre);
                  var aplicacion = new TelegramBotsLongPollingApplication()) {
                 aplicacion.registerBot(token, bot);
-                log.log(System.Logger.Level.INFO, "Bot iniciado");
+                LOG.log(System.Logger.Level.INFO, "Bot iniciado");
                 detener.await();
-                log.log(System.Logger.Level.INFO, "Deteniendo el bot");
+                LOG.log(System.Logger.Level.INFO, "Deteniendo el bot");
             }
         } finally {
             cerrado.countDown();
+        }
+    }
+
+    /**
+     * Comprueba el token con Telegram y obtiene el nombre del bot. Si no hay conexión (por ejemplo,
+     * al encender el equipo con el bot en el inicio automático, antes de que haya red), reintenta con
+     * esperas crecientes hasta {@link #ESPERA_MAXIMA_CONEXION} en lugar de cerrarse. Un token
+     * rechazado por Telegram no se reintenta: no se arreglaría esperando.
+     * @param detener se activa al pedir la parada (Ctrl+C) durante la espera
+     * @param primeraEspera pausa tras el primer fallo; se duplica en cada intento
+     * @return nombre de usuario del bot, o null si se pidió la parada antes de conectar
+     * @throws TelegramApiException si Telegram rechaza el token
+     */
+    static String conectar(TelegramClient cliente, CountDownLatch detener, Duration primeraEspera)
+            throws TelegramApiException, InterruptedException {
+        var espera = primeraEspera;
+        while (true) {
+            try {
+                return cliente.execute(new GetMe()).getUserName();
+            } catch (TelegramApiRequestException e) {
+                Integer codigo = e.getErrorCode();
+                if (codigo != null && codigo >= 400 && codigo < 500 && codigo != 429) {
+                    throw e; // 401 o 404: token incorrecto o revocado.
+                }
+                LOG.log(System.Logger.Level.WARNING, "Telegram no responde ({0}). Reintento en {1} s.", codigo, espera.toSeconds());
+            } catch (TelegramApiException e) {
+                LOG.log(System.Logger.Level.WARNING, "Sin conexión con Telegram ({0}). Reintento en {1} s.",
+                        e.getClass().getSimpleName(), espera.toSeconds());
+            }
+            if (detener.await(espera.toMillis(), TimeUnit.MILLISECONDS)) return null;
+            espera = espera.multipliedBy(2);
+            if (espera.compareTo(ESPERA_MAXIMA_CONEXION) > 0) espera = ESPERA_MAXIMA_CONEXION;
         }
     }
 
@@ -87,7 +128,16 @@ public final class GasofaPpal {
         if (vacio(token)) {
             throw new IllegalStateException("Configura " + ARCHIVO_TOKEN + " o TELEGRAM_BOT_TOKEN para iniciar el bot.");
         }
-        return token.strip();
+        return limpiarToken(token);
+    }
+
+    /**
+     * Quita espacios, saltos de línea y la marca de orden de bytes (BOM) que algunos editores, como
+     * el Bloc de notas, añaden al principio de un archivo UTF-8. {@code strip()} no la quita, y con
+     * ella Telegram rechazaría el token.
+     */
+    static String limpiarToken(String token) {
+        return token.replace("\uFEFF", "").strip();
     }
 
     private static boolean vacio(String texto) {

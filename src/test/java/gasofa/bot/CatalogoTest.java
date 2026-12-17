@@ -30,7 +30,8 @@ class CatalogoTest {
                   {"Rótulo":"Solo 95","Latitud":"40","Longitud (WGS84)":"-3","Localidad":"San-José",
                    "Precio Gasoleo A":"error","Precio Gasolina 95 E5":"1,3"},
                   {"Rótulo":"Fuera del radio","Latitud":"40,08","Longitud (WGS84)":"-3","Precio Gasoleo A":"0,90"},
-                  {"Latitud":"NaN","Longitud (WGS84)":"0","Precio Gasoleo A":"0,01"}]}
+                  {"Latitud":"NaN","Longitud (WGS84)":"0","Precio Gasoleo A":"0,01"},
+                  {"Rótulo":"Sin coordenadas","Latitud":"0","Longitud (WGS84)":"0","Localidad":"San-José","Precio Gasoleo A":"0,01"}]}
                 """));
     }
 
@@ -107,7 +108,7 @@ class CatalogoTest {
                 fila.formatted("43,3", "-5,7", "EL VISO", "Langreo", "ASTURIAS"),
                 fila.formatted("41,38", "2,17", "BARCELONA", "Barcelona", "BARCELONA"),
                 fila.formatted("41,40", "2,15", "BARCELONA", "Barcelona", "BARCELONA"),
-                fila.formatted("0", "0", "BARCELONA", "Barcelona", "BARCELONA"),
+                fila.formatted("28,1", "-15,4", "BARCELONA", "Barcelona", "BARCELONA"),
                 fila.formatted("43,31", "-1,98", "SAN SEBASTIAN", "Donostia-San Sebastián", "GIPUZKOA"),
                 fila.formatted("40,5", "-3,6", "SAN SEBASTIAN DE LOS REYES", "San Sebastián de los Reyes", "MADRID")) + "]}"));
         assertEquals("Belmonte (Cuenca)", Lugar.resolver("belmonte", null, catalogo).descripcion());
