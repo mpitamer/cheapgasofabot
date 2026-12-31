@@ -36,6 +36,7 @@ enum Margen {
     /** Texto que acompaña al indicador. */
     final String etiqueta;
 
+    /** Asocia el indicador visual con su descripción para la ficha de recarga. */
     Margen(String puntos, String etiqueta) {
         this.puntos = puntos;
         this.etiqueta = etiqueta;

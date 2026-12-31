@@ -11,3 +11,22 @@ cargadores-*.tmp
 !.mvn/wrapper/maven-wrapper.jar
 # Versión portable generada por crear-portable.ps1: lleva el token dentro.
 dist/
+/tinyasr/runtime/
+# Credenciales locales y sus copias de seguridad.
+.env.*
+!.env.example
+.telegram-token*
+*.key
+*.pem
+*.p12
+*.pfx
+# Registros, notas de voz y paquetes locales.
+*.log
+*.log.*
+*.ogg
+*.oga
+*.opus
+*.wav
+*.mp3
+*.m4a
+*.zip

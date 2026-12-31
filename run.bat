@@ -17,8 +17,14 @@ if not exist "target\cheapgasofabot.jar" (
 set "JAVA=java"
 if defined JAVA_HOME if exist "%JAVA_HOME%\bin\java.exe" set "JAVA=%JAVA_HOME%\bin\java.exe"
 
+rem El lanzador registra el PID de Java para compartir TinyASR hasta que salga el ultimo bot.
+set "LANZADOR="
+node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 24 ? 0 : 1)" >nul 2>nul
+if not errorlevel 1 if exist "tinyasr\auto.mjs" set "LANZADOR=node tinyasr\auto.mjs --"
+if not defined LANZADOR echo Aviso: falta el lanzador de TinyASR o Node.js actualizado. Arrancando solo el bot.
+
 rem jdk.net.unixdomain.tmpdir evita el error "Unable to establish loopback connection" en algunos Windows.
-"%JAVA%" -Djdk.net.unixdomain.tmpdir="%~dp0target" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "target\cheapgasofabot.jar"
+%LANZADOR% "%JAVA%" -Djdk.net.unixdomain.tmpdir="%~dp0target" -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -jar "target\cheapgasofabot.jar"
 
 echo.
 echo El bot se ha detenido. Pulsa una tecla para cerrar esta ventana.

@@ -15,6 +15,17 @@ import java.util.function.ToDoubleFunction;
  */
 record Lugar(String nombre, String provincia, Geo.Coordenadas centro, boolean exacto) {
 
+    /** Recupera el centro del lugar elegido sin volver a resolver los nombres ambiguos. */
+    static Lugar seleccionado(Toponimos.Opcion opcion, Cargadores cargadores, Catalogo catalogo, boolean exacto) {
+        var estaciones = catalogo == null ? List.<Gasolinera>of() : catalogo.toponimos.grupo(opcion);
+        var puntos = cargadores == null ? List.<PuntoRecarga>of() : cargadores.toponimos.grupo(opcion);
+        if (estaciones.isEmpty() && puntos.isEmpty()) return null;
+        var centro = estaciones.isEmpty()
+                ? Geo.centro(puntos, PuntoRecarga::latitud, PuntoRecarga::longitud)
+                : Geo.centro(estaciones, Gasolinera::latitud, Gasolinera::longitud);
+        return new Lugar(opcion.nombre(), opcion.provincia(), centro, exacto);
+    }
+
     /**
      * Busca el lugar en las dos fuentes. La calidad de la coincidencia manda sobre la fuente: primero
      * los municipios y códigos postales, después las localidades, los nombres sin artículo («Coruña»)

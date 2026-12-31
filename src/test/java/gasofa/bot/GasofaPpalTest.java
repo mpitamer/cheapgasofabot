@@ -20,6 +20,20 @@ import static org.junit.jupiter.api.Assertions.*;
  * @author Moisés Pita Merino
  */
 class GasofaPpalTest {
+    @Test void impideDosInstanciasDelMismoBot(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directorio)
+            throws Exception {
+        try (var primera = GasofaPpal.reservarBot(directorio, "123:abc");
+             var distinta = GasofaPpal.reservarBot(directorio, "456:xyz")) {
+            assertNotNull(primera);
+            assertNotNull(distinta);
+            assertNull(GasofaPpal.reservarBot(directorio, "123:abc"));
+            assertNull(GasofaPpal.reservarBot(directorio, "123:renovado"));
+        }
+        try (var reinicio = GasofaPpal.reservarBot(directorio, "123:abc")) {
+            assertNotNull(reinicio);
+        }
+    }
+
     /** El Bloc de notas puede guardar el archivo con BOM: no debe llegar a Telegram dentro del token. */
     @Test void quitaLaMarcaBomYLosEspaciosDelToken() {
         assertEquals("123:abc", GasofaPpal.limpiarToken("﻿123:abc\r\n"));

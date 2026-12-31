@@ -16,11 +16,16 @@ import java.util.regex.Pattern;
  * @author Moisés Pita Merino
  */
 final class Formato {
+    // Estilos de Telegram compartidos por la guía y los resultados.
+    static final String BOTON_COMBUSTIBLE = "danger";
+    static final String BOTON_RECARGA = "success";
+    static final String BOTON_NAVEGACION = "primary";
+
     private static final Locale ESPANOL = Locale.forLanguageTag("es-ES");
     /** Zona para mostrar el año de actualización de un registro. */
     private static final java.time.ZoneId MADRID = java.time.ZoneId.of("Europe/Madrid");
     /** Medallas para las tres primeras posiciones de cada listado. */
-    static final String[] MEDALLAS = {"🥇", "🥈", "🥉"};
+    private static final String[] MEDALLAS = {"🥇", "🥈", "🥉"};
     /** Tipos de conector distintos que se detallan por punto; el resto se resume. */
     private static final int MAX_LINEAS_CONECTOR = 4;
 
@@ -49,30 +54,81 @@ final class Formato {
 
     private Formato() {}
 
+    /** Confirmación de modo y formas de indicar el lugar, sin repetir la guía completa. */
+    static String invitacion(Modo modo) {
+        String titulo = switch (modo) {
+            case Combustible c -> "⛽ <b>" + html(c.nombre) + "</b>\n<i>Hasta tres gasolineras por precio</i>";
+            case Recarga r when r == Recarga.RAPIDA ->
+                    "⚡ <b>Carga rápida · 50 kW o más</b>\n<i>Los 3 puntos más cercanos</i>";
+            case Recarga r -> "🔌 <b>Cargadores eléctricos</b>\n<i>Los 3 puntos más cercanos</i>";
+        };
+        return titulo + "\n\n🎙️ <b>En privado</b> · Di el lugar en una nota de voz."
+                + "\n✍️ <b>Por texto</b> · Escribe un lugar o código postal."
+                + "\n📍 <b>Cerca de ti</b> · Comparte tu ubicación.";
+    }
+
+    /** El título y la indicación son texto plano, aunque incluyan una consulta del usuario. */
+    static String aviso(String icono, String titulo, String indicacion) {
+        return icono + " <b>" + html(titulo) + "</b>\n<i>" + html(indicacion) + "</i>";
+    }
+
+    /** Convierte cada fallo de voz en un aviso con una alternativa para el usuario. */
+    static String avisoVoz(Voz.Aviso motivo) {
+        return switch (motivo) {
+            case LIMITE -> aviso("🎙️", "La nota supera el límite",
+                    "Envía una nota de hasta 30 segundos y 2 MiB.");
+            case OCUPADO -> aviso("🎙️", "Hay varias notas en espera",
+                    "Vuelve a enviar la nota en unos segundos o escribe el lugar.");
+            case SILENCIO -> aviso("🎙️", "No he entendido la nota",
+                    "Prueba a decir «diésel en Madrid» o escribe el lugar.");
+            case ERROR -> aviso("🎙️", "No he podido transcribir la nota",
+                    "Inténtalo de nuevo o escribe la consulta.");
+        };
+    }
+
+    /** Inicia la ficha con el tipo de búsqueda, el criterio de orden y la página. */
+    static StringBuilder cabecera(String titulo, String criterio, int pagina) {
+        var texto = new StringBuilder(titulo);
+        if (pagina > 0) texto.append(" · <b>Página ").append(pagina + 1).append("</b>");
+        return texto.append("\n<i>").append(criterio).append("</i>");
+    }
+
+    /** Un bloque por opción. La numeración coincide con los botones del mapa. */
+    private static StringBuilder inicioFicha(int numero, String nombre) {
+        var texto = new StringBuilder("<blockquote>");
+        if (numero <= MEDALLAS.length) texto.append(MEDALLAS[numero - 1]).append(' ');
+        return texto.append("<b>").append(numero).append(". ").append(html(nombre)).append("</b>\n");
+    }
+
+    /** Omite la distancia en búsquedas sin un punto de referencia. */
+    private static void distancia(StringBuilder texto, double distanciaKm) {
+        if (Double.isFinite(distanciaKm)) texto.append(" · a <b>").append(km(distanciaKm)).append("</b>");
+    }
+
     // ---------------------------------------------------------------- Gasolineras
 
     /**
      * Compone el resumen de una gasolinera: precio (y diferencia con la más barata), distancia solo
-     * cuando la búsqueda tiene coordenadas de origen, dirección, localidad y horario. Empieza dentro
-     * de la etiqueta {@code <b>} que abre el número de posición.
+     * cuando la búsqueda tiene coordenadas de origen, dirección, localidad y horario.
      * @param masBarato precio de la primera estación del listado, para mostrar cuánto más cuesta esta
      */
-    static String fichaGasolinera(Catalogo.Resultado resultado, Combustible tipo, BigDecimal masBarato) {
+    static String fichaGasolinera(int numero, Catalogo.Resultado resultado, Combustible tipo, BigDecimal masBarato) {
         var g = resultado.estacion();
         var precio = g.precios().get(tipo);
-        var texto = new StringBuilder(html(nombreVisible(g))).append("</b>\n💶 <b>")
+        var texto = inicioFicha(numero, nombreVisible(g)).append("<b>")
                 .append(decimal(precio)).append(" € por litro</b>");
         var diferencia = precio.subtract(masBarato);
         if (diferencia.signum() > 0) texto.append(" <i>(+").append(decimal(diferencia)).append(" €)</i>");
-        if (Double.isFinite(resultado.distanciaKm())) {
-            texto.append("\n📏 ").append(km(resultado.distanciaKm())).append(" en línea recta");
-        }
-        if (!g.direccion().isBlank()) texto.append("\n📍 ").append(html(g.direccion()));
+        distancia(texto, resultado.distanciaKm());
         String localidad = String.join(" ", g.cp(), g.localidad()).strip();
-        if (!g.provincia().isBlank()) localidad += localidad.isEmpty() ? g.provincia() : " (" + g.provincia() + ")";
-        if (!localidad.isBlank()) texto.append("\n🏙️ ").append(html(localidad));
-        if (!g.horario().isBlank()) texto.append("\n🕒 <i>Horario · ").append(html(g.horario())).append("</i>");
-        return texto.toString();
+        if (!g.provincia().isBlank() && !g.provincia().equalsIgnoreCase(g.localidad()))
+            localidad += localidad.isEmpty() ? g.provincia() : " (" + g.provincia() + ")";
+        var direccion = new StringJoiner(", ");
+        if (!g.direccion().isBlank()) direccion.add(g.direccion());
+        if (!localidad.isBlank()) direccion.add(localidad);
+        if (direccion.length() > 0) texto.append("\n📍 ").append(html(direccion.toString()));
+        if (!g.horario().isBlank()) texto.append("\n<i>Horario · ").append(html(g.horario())).append("</i>");
+        return texto.append("</blockquote>").toString();
     }
 
     /** Título legible para el listado y el mapa cuando falta el rótulo oficial. */
@@ -84,7 +140,7 @@ final class Formato {
 
     /**
      * Compone el resumen de un punto de recarga con lo que más importa a quien conduce un coche
-     * eléctrico. Empieza dentro de la etiqueta {@code <b>} que abre el número de posición.
+     * eléctrico.
      *
      * <p>Para que tres fichas seguidas se lean de un vistazo, la jerarquía la marca la tipografía y
      * no los iconos: solo se usa el icono de la clase de potencia (lo primero que se busca) y el de
@@ -104,11 +160,11 @@ final class Formato {
      * El indicador de {@link Margen} usa círculos tipográficos, no emojis, para no recargar la ficha.
      * @param modo búsqueda a la que responde la ficha
      */
-    static String fichaCargador(Cargadores.Resultado resultado, Recarga modo) {
+    static String fichaCargador(int numero, Cargadores.Resultado resultado, Recarga modo) {
         var p = resultado.punto();
         var margen = p.margen(modo);
-        var texto = new StringBuilder(html(nombreVisible(p))).append("</b>\n").append(clasePotencia(p.potenciaMaxKw()));
-        if (Double.isFinite(resultado.distanciaKm())) texto.append(" · a ").append(km(resultado.distanciaKm()));
+        var texto = inicioFicha(numero, nombreVisible(p)).append(clasePotencia(p.potenciaMaxKw()));
+        distancia(texto, resultado.distanciaKm());
         var conectores = conectores(p.conectores());
         if (!conectores.isEmpty()) texto.append("\n").append(String.join(" · ", conectores));
         texto.append("\n").append(margen.puntos).append(' ').append(margen.etiqueta).append(" · ").append(capacidad(p, modo));
@@ -133,7 +189,7 @@ final class Formato {
                     + p.actualizado().atZone(MADRID).getYear());
         }
         if (!extra.isEmpty()) texto.append("\n<i>").append(String.join(" · ", extra)).append("</i>");
-        return texto.toString();
+        return texto.append("</blockquote>").toString();
     }
 
     /** Puntos de carga del sitio; en carga rápida, cuántos son rápidos si no lo son todos. */

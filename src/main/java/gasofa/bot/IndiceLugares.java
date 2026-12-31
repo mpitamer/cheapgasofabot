@@ -96,6 +96,24 @@ final class IndiceLugares<T> {
         return formas(nombre).contains(clave);
     }
 
+    /** Reúne las variantes del nombre, incluidas las formas sin artículo. */
+    static Set<String> alias(String nombre) {
+        var completos = formas(nombre);
+        var nombres = new HashSet<>(completos);
+        for (String forma : completos) {
+            var m = ARTICULO_FINAL.matcher(forma);
+            if (m.matches()) nombres.add(m.group(1));
+        }
+        return nombres;
+    }
+
+    /** Misma identidad para «Alicante/Alacant» y «Alacant/Alicante» o variantes con guion. */
+    static String identidad(String nombre) {
+        String normal = normalizar(nombre);
+        return Arrays.stream(BARRA.split(UNIDOS_CON_GUION.getOrDefault(normal, normal)))
+                .map(IndiceLugares::legible).sorted().distinct().collect(java.util.stream.Collectors.joining("/"));
+    }
+
     /** Coloca delante el artículo que la fuente pone al final: «Coruña, A» → «A Coruña». */
     static String legible(String nombre) {
         var m = ARTICULO_FINAL.matcher(nombre);

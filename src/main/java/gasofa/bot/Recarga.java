@@ -19,6 +19,7 @@ enum Recarga implements Modo {
 
     private final String etiqueta;
 
+    /** Define la etiqueta que identifica este filtro de recarga. */
     Recarga(String etiqueta) {
         this.etiqueta = etiqueta;
     }
