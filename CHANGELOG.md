@@ -1,8 +1,29 @@
 # Historial de cambios
 
-## Sin publicar
+## 1.4.0 · 31/12/2026
 
-- `run.bat` en la raíz arranca el bot en Windows con un doble clic, sin escribir el comando de Java.
+### 🎙️ Busca por voz o por texto
+
+En un chat privado, envía una nota de voz de hasta 30 segundos y 2 MiB. Prueba «Gasolina 95 en Buitrago del Lozoya» o «Carga rápida en Zaragoza». Si ya has elegido combustible o tipo de carga, basta con decir el lugar.
+
+- TinyASR transcribe el audio en el equipo donde se ejecuta el bot. También puedes seguir escribiendo o compartir tu ubicación.
+- El bot contrasta los nombres con los catálogos de municipios y localidades para corregir posibles errores de escritura o transcripción. Si escribes o dices «Torrejón», podrás elegir entre Torrejón de Velasco, Torrejón de la Calzada y las demás coincidencias.
+
+### 🗺️ Amplía cada búsqueda
+
+- Empieza con tres resultados y pulsa **Ver más** o **Ver alrededores** cuando haya alternativas. Cada búsqueda conserva sus propios botones.
+- Usa **Anterior** y **Siguiente** para recorrer los resultados. Desde la tercera página, **⏮️** vuelve directamente a los tres primeros.
+- Los menús de `/start` y `/help` incluyen una guía breve por temas. Las fichas, los avisos y los botones usan iconos, colores y formato coherentes para distinguir combustible, recarga, ubicación y navegación.
+
+### ⚙️ Arranque y mantenimiento
+
+- En Windows, haz doble clic en `run.bat` después de compilar. El lanzador inicia TinyASR si hace falta o reutiliza el servicio local. La instancia automática se cierra al salir el último bot registrado.
+- La voz requiere Node.js 24.2 o posterior y FFmpeg en el PATH. El modelo se descarga en el primer arranque. Si la voz no está disponible, siguen funcionando el texto y la ubicación.
+- Se ha reducido la memoria temporal de las búsquedas de nombres y se han limitado las subidas simultáneas de audio.
+
+### 🔒 Distribución
+
+Esta versión se distribuye como código fuente. Configura tu propio token en el equipo del bot. Mantén en privado el archivo `.telegram-token`, el JAR compilado y el paquete portable, que pueden contener credenciales.
 
 ## 1.3.2 · 17/12/2026
 
