@@ -30,7 +30,9 @@ Si `.telegram-token` existe al compilar, el perfil Maven `token-local` lo incluy
 
 ## 3. Arrancar, comprobar y detener
 
-**Windows.** Haz doble clic en `run.bat`, en la raíz del proyecto. Usa el Java de `JAVA_HOME` (o, si no está definido, el del sistema) y abre una ventana que puedes cerrar para detener el bot. Desde la consola, el equivalente es:
+**Windows.** Haz doble clic en `run.bat`, en la raíz del proyecto. El lanzador comprueba si [TinyASR](tinyasr/README.md) está listo y, si hace falta, lo inicia en segundo plano. La primera vez descarga el modelo. Para la voz necesitas Node.js y FFmpeg. Si falla el arranque de voz, el bot sigue atendiendo texto y ubicaciones.
+
+El lanzador usa el Java de `JAVA_HOME` o el del sistema. Cierra la ventana para detener el bot. Si TinyASR arrancó automáticamente, se cerrará unos tres segundos después del último bot registrado, una vez terminadas las transcripciones pendientes. Si abriste TinyASR manualmente, ciérralo en su propia ventana. Para iniciar solo el bot desde la consola, ejecuta
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" -jar .\target\cheapgasofabot.jar
@@ -61,5 +63,5 @@ Requiere un JDK con `jlink` en este equipo (lo busca en `JAVA_HOME` o en `C:\Pro
 | El catálogo o los cargadores no están disponibles | Revisa el acceso al Ministerio y a `nap.dgt.es`, y los permisos de escritura para `descarga.json` y `electrolineras.xml.gz`. Tras un fallo, el proceso reintenta a los 1, 2, 4 y 8 minutos y mientras tanto sirve la última copia válida. |
 | La consola muestra «No se pudo actualizar precios: Catálogo sin estaciones válidas» | Es un fallo del servicio del Ministerio, que a veces responde correctamente pero sin estaciones utilizables. El bot rechaza esa respuesta, sigue sirviendo la última copia válida y reintenta solo. Si el fallo dura más de dos horas, los listados indican la antigüedad de los precios. El aviso se repite una vez por hora mientras dure, y al recuperarse aparece «precios actualizado de nuevo». |
 | El bot no arranca y repite «Sin conexión con Telegram» | No hay red todavía (por ejemplo, justo al encender el equipo). El bot reintenta cada vez más espaciado, hasta cada 5 minutos, y arranca en cuanto hay conexión. Si Telegram rechaza el token, se detiene con el error. |
-| Telegram indica un conflicto al recibir actualizaciones | Comprueba si otra instancia está utilizando el mismo token. |
+| Telegram devuelve 409 al recibir actualizaciones (`getUpdates`) | Comprueba si hay otra copia abierta en este equipo o en un servidor. Esta versión evita arranques duplicados del mismo bot bajo la misma cuenta local mediante un bloqueo en `.cheapgasofabot` dentro de tu carpeta de usuario. Se libera al salir. No hace falta borrar el archivo. |
 | `Unable to establish loopback connection` al arrancar o en `ServicioDatosTest` (Windows) | La carpeta temporal usa un nombre corto (`NOMBRE~1`). Arranca con `.\iniciar-bot.ps1`, o añade `-Djdk.net.unixdomain.tmpdir=<ruta corta>` a `java`; para las pruebas, `-DargLine=-Djdk.net.unixdomain.tmpdir=<ruta corta>` a Maven. |

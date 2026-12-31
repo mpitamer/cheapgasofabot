@@ -177,13 +177,13 @@ class CargadoresTest {
         assertEquals(Margen.de(4, true, true, true), mixto.margen(Recarga.TODAS));
         assertEquals(Margen.de(1, true, true, true), mixto.margen(Recarga.RAPIDA));
         var resultado = new Cargadores.Resultado(mixto, 1);
-        assertTrue(Formato.fichaCargador(resultado, Recarga.RAPIDA).contains(" · 1 punto rápido de 4"));
-        assertTrue(Formato.fichaCargador(resultado, Recarga.TODAS).contains(" · 4 puntos de carga"));
+        assertTrue(Formato.fichaCargador(1, resultado, Recarga.RAPIDA).contains(" · 1 punto rápido de 4"));
+        assertTrue(Formato.fichaCargador(1, resultado, Recarga.TODAS).contains(" · 4 puntos de carga"));
         var doble = datos.punto("M2");
         assertEquals(1, doble.puntos());
         assertEquals(2, doble.conectores().size());
         assertEquals(1, doble.puntosRapidos());
-        assertTrue(Formato.fichaCargador(new Cargadores.Resultado(doble, 1), Recarga.RAPIDA).contains(" · 1 punto de carga"));
+        assertTrue(Formato.fichaCargador(1, new Cargadores.Resultado(doble, 1), Recarga.RAPIDA).contains(" · 1 punto de carga"));
     }
 
     /** Un día con dos tramos conserva ambos, en orden, y solo se agrupa con días iguales. */
@@ -198,23 +198,24 @@ class CargadoresTest {
 
     @Test void presentaLasFichasConLoMasImportante() throws Exception {
         var datos = cargadores();
-        var ficha = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("B1"), 30.02), Recarga.TODAS);
+        var ficha = Formato.fichaCargador(1, new Cargadores.Resultado(datos.punto("B1"), 30.02), Recarga.TODAS);
         assertEquals("""
-                Electrolinera Sur</b>
-                ⚡ <b>Rápida · 100 kW</b> · a 30,02 km
+                <blockquote>🥇 <b>1. Electrolinera Sur</b>
+                ⚡ <b>Rápida · 100 kW</b> · a <b>30,02 km</b>
                 <b>CCS2</b> 1 × 100 kW · <b>CHAdeMO</b> 1 × 50 kW
                 ●●● Margen alto · 2 puntos de carga · Operador Tres
                 📍 Calle Mayor 1, 28900 Getafe (Madrid)
                 <i>Abierto 24 h todos los días</i>
-                <i>Pago con app o tarjeta bancaria · Al aire libre, junto a cafetería</i>""", ficha);
-        long emojis = ficha.codePoints().filter(c -> c > 0x2000 && c != '●' && c != '○' && c != '×').count();
-        assertTrue(emojis <= 2, "la ficha se apoya en la tipografía, no en los iconos: " + emojis);
+                <i>Pago con app o tarjeta bancaria · Al aire libre, junto a cafetería</i></blockquote>""", ficha);
+        long emojis = ficha.substring(ficha.indexOf('\n')).codePoints()
+                .filter(c -> c > 0x2000 && c != '●' && c != '○' && c != '×').count();
+        assertTrue(emojis <= 2, "solo potencia y dirección llevan icono debajo del título");
 
-        var lento = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1), Recarga.TODAS);
+        var lento = Formato.fichaCargador(1, new Cargadores.Resultado(datos.punto("A1"), 1), Recarga.TODAS);
         assertTrue(lento.contains("🐢 <b>Lenta · 7,4 kW</b>"));
         assertTrue(lento.contains("<b>Schuko</b> 1 × 3,7 kW <i>(lleva tu cable)</i>"));
         assertTrue(lento.contains("Horario") == false && lento.contains("Abierto 24 h"));
-        var centro = Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A2"), 2), Recarga.TODAS);
+        var centro = Formato.fichaCargador(1, new Cargadores.Resultado(datos.punto("A2"), 2), Recarga.TODAS);
         assertTrue(centro.contains("<i>Horario · L-V 08:00-22:00 · S-D 10:00-14:00</i>"));
 
         assertEquals("L-V 08:00-22:00 · S-D 10:00-14:00", datos.punto("A2").horario());
@@ -248,10 +249,10 @@ class CargadoresTest {
         var avila = datos.punto("C1");
         assertFalse(avila.registroReciente());
         assertEquals(Margen.BAJO, avila.margen(Recarga.TODAS), "1 punto y tarjeta, pero registro de 2022");
-        var ficha = Formato.fichaCargador(new Cargadores.Resultado(avila, 90), Recarga.TODAS);
+        var ficha = Formato.fichaCargador(1, new Cargadores.Resultado(avila, 90), Recarga.TODAS);
         assertTrue(ficha.contains("●○○ Margen bajo · 1 punto de carga"));
-        assertTrue(ficha.endsWith(" · registro actualizado en 2022</i>"), ficha);
-        assertFalse(Formato.fichaCargador(new Cargadores.Resultado(datos.punto("A1"), 1), Recarga.TODAS).contains("registro"));
+        assertTrue(ficha.endsWith(" · registro actualizado en 2022</i></blockquote>"), ficha);
+        assertFalse(Formato.fichaCargador(1, new Cargadores.Resultado(datos.punto("A1"), 1), Recarga.TODAS).contains("registro"));
     }
 
     /**

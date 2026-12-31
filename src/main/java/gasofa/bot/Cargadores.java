@@ -60,6 +60,7 @@ final class Cargadores implements ServicioDatos.Datos {
     private final Map<String, PuntoRecarga> porId = new HashMap<>();
     /** Índice por municipio y código postal. */
     private final IndiceLugares<PuntoRecarga> lugares = new IndiceLugares<>();
+    final Toponimos<PuntoRecarga> toponimos = new Toponimos<>();
     private final Instant publicado;
 
     /**
@@ -67,12 +68,14 @@ final class Cargadores implements ServicioDatos.Datos {
      */
     record Resultado(PuntoRecarga punto, double distanciaKm) {}
 
+    /** Construye los índices de consulta a partir de una misma publicación. */
     private Cargadores(List<PuntoRecarga> puntos, Instant publicado) {
         this.puntos = List.copyOf(puntos);
         this.publicado = publicado;
         for (var p : this.puntos) {
             porId.put(p.id(), p);
             lugares.anadir(p, p.municipio(), p.cp());
+            toponimos.anadir(p, p.provincia(), p.municipio(), "");
         }
     }
 
@@ -203,6 +206,7 @@ final class Cargadores implements ServicioDatos.Datos {
         return it.hasNext() ? it.next() : "";
     }
 
+    /** Acepta coma o punto decimal y marca con NaN los valores ilegibles. */
     private static double numero(String texto) {
         try {
             return Double.parseDouble(texto.replace(',', '.'));
@@ -211,6 +215,7 @@ final class Cargadores implements ServicioDatos.Datos {
         }
     }
 
+    /** Convierte la fecha con su desfase horario y admite publicaciones sin fecha válida. */
     private static Instant instante(String texto) {
         try {
             return OffsetDateTime.parse(texto.strip()).toInstant();
@@ -444,35 +449,27 @@ final class Cargadores implements ServicioDatos.Datos {
         }
     }
 
-    /**
-     * Busca los puntos más cercanos a una ubicación que cumplan el modo. Recorre el catálogo una sola
-     * vez conservando solo los {@value #MAX_RESULTADOS} mejores, sin ordenar la lista completa. Una
-     * vez reunidos tres, descarta con una resta los puntos cuya diferencia de latitud ya los aleja
-     * más que el tercero, sin calcular su distancia.
-     * @param lat latitud del origen en grados
-     * @param lon longitud del origen en grados
-     * @param modo todos los cargadores o solo carga rápida
-     * @return hasta tres puntos ordenados por distancia (siempre tres si el catálogo los tiene)
-     */
+    /** Los tres puntos más cercanos que cumplen el filtro. */
     List<Resultado> cercanos(double lat, double lon, Recarga modo) {
-        var mejores = new Resultado[MAX_RESULTADOS];
-        int encontrados = 0;
+        return cercanos(lat, lon, modo, MAX_RESULTADOS);
+    }
+
+    /** Conserva solo los puntos necesarios hasta la página solicitada y uno más para detectar el final. */
+    List<Resultado> cercanos(double lat, double lon, Recarga modo, int limite) {
+        var orden = Comparator.comparingDouble(Resultado::distanciaKm).thenComparing(r -> r.punto().id());
+        var mejores = new PriorityQueue<>(orden.reversed());
         for (var p : puntos) {
             if (!modo.admite(p.potenciaMaxKw())) continue;
-            if (encontrados == MAX_RESULTADOS
-                    && Math.abs(p.latitud() - lat) * KM_POR_GRADO >= mejores[MAX_RESULTADOS - 1].distanciaKm()) continue;
-            double distancia = p.distanciaKm(lat, lon);
-            if (encontrados == MAX_RESULTADOS && distancia >= mejores[MAX_RESULTADOS - 1].distanciaKm()) continue;
-            // Inserción ordenada en un arreglo de tres posiciones.
-            int i = Math.min(encontrados, MAX_RESULTADOS - 1);
-            while (i > 0 && mejores[i - 1].distanciaKm() > distancia) {
-                mejores[i] = mejores[i - 1];
-                i--;
+            if (mejores.size() == limite
+                    && Math.abs(p.latitud() - lat) * KM_POR_GRADO > mejores.element().distanciaKm()) continue;
+            var candidato = new Resultado(p, p.distanciaKm(lat, lon));
+            if (mejores.size() == limite) {
+                if (orden.compare(candidato, mejores.element()) >= 0) continue;
+                mejores.remove();
             }
-            mejores[i] = new Resultado(p, distancia);
-            if (encontrados < MAX_RESULTADOS) encontrados++;
+            mejores.add(candidato);
         }
-        return List.copyOf(Arrays.asList(mejores).subList(0, encontrados));
+        return mejores.stream().sorted(orden).toList();
     }
 
     /**

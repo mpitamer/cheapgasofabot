@@ -1,9 +1,12 @@
 package gasofa.bot;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -39,6 +42,38 @@ public final class GasofaPpal {
      */
     public static void main(String[] args) throws Exception {
         String token = leerToken();
+        try (var instancia = reservarBot(Path.of(System.getProperty("user.home"), ".cheapgasofabot"), token)) {
+            if (instancia == null) {
+                LOG.log(System.Logger.Level.WARNING,
+                        "Este bot ya está abierto. Sigue usando la primera ventana o ciérrala antes de reiniciar.");
+                return;
+            }
+            iniciar(token);
+        }
+    }
+
+    /** El sistema libera el bloqueo al cerrar el canal, incluso si termina el proceso de golpe. */
+    static FileChannel reservarBot(Path directorio, String token) throws IOException {
+        // El identificador público precede a los dos puntos. Nunca escribir el secreto en disco.
+        int separador = token.indexOf(':');
+        String id = separador > 0 ? token.substring(0, separador) : "";
+        if (!id.matches("[0-9]{1,20}")) throw new IllegalStateException("Formato de token de Telegram incorrecto.");
+        Files.createDirectories(directorio);
+        var canal = FileChannel.open(directorio.resolve(id + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        try {
+            if (canal.tryLock() != null) return canal;
+        } catch (OverlappingFileLockException e) {
+            // Otra instancia dentro de la misma máquina virtual.
+        } catch (IOException | RuntimeException e) {
+            canal.close();
+            throw e;
+        }
+        canal.close();
+        return null;
+    }
+
+    /** Conecta los servicios y mantiene el bot activo hasta que se solicite el cierre. */
+    private static void iniciar(String token) throws Exception {
         var cliente = new OkHttpTelegramClient(token);
         var detener = new CountDownLatch(1);
         var cerrado = new CountDownLatch(1);
@@ -140,6 +175,7 @@ public final class GasofaPpal {
         return token.replace("\uFEFF", "").strip();
     }
 
+    /** Trata como ausente un valor compuesto solo por espacios. */
     private static boolean vacio(String texto) {
         return texto == null || texto.isBlank();
     }

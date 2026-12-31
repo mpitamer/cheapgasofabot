@@ -4,9 +4,13 @@ Bot de Telegram para comparar precios de carburante en España y encontrar los p
 
 Para coches eléctricos, `/cargadores` muestra los tres puntos de recarga más cercanos y `/cargarapida` solo los de 50 kW o más. Cada ficha, sobria y apoyada en la tipografía más que en los iconos, indica la potencia máxima con su tipo de carga (🐢 lenta, 🔋 semirrápida, ⚡ rápida, 🚀 ultrarrápida), la distancia, los conectores (CCS2, Tipo 2, CHAdeMO…) con su potencia y si hay que llevar cable, el número de puntos, un indicador de margen (●●● alto, ●●○ medio, ●○○ bajo), el operador, la dirección, el horario, las formas de pago y los servicios cercanos. Los botones pasan de un modo a otro (gasolineras, todos los cargadores, carga rápida) sin repetir la búsqueda.
 
+Pulsa **Ver más** para consultar otras tres opciones en el mismo mensaje o **Anterior** para retroceder una página. A partir de la tercera página aparece **⏮️** para volver directamente a los primeros resultados. La numeración continúa en los botones del mapa. Al cambiar de combustible o de tipo de carga vuelves a la primera página del nuevo modo.
+
 **Autor:** Moisés Pita Merino.
 
 ## Ejecución y desarrollo
+
+En Windows basta con abrir `run.bat`. El lanzador reutiliza [TinyASR](tinyasr/README.md) si ya está disponible o lo inicia en segundo plano. La instancia automática se cierra al terminar el último bot registrado. En otros sistemas, arranca TinyASR por separado. Envía una nota privada de hasta 30 segundos y 2 MiB. Puedes decir «gasolina noventa y cinco en Madrid», «diésel en Sevilla», «cargadores en Vigo», «carga rápida en Zaragoza» o solo la localidad para conservar tu selección. Usa frases breves. Para buscar desde tu posición exacta, comparte la ubicación. Si el servicio está apagado, siguen funcionando las consultas escritas y por ubicación.
 
 La [guía de ejecución](EJECUCION.md) explica cómo compilar, configurar el token y arrancar el JAR con Java 25 o posterior en Windows, Linux y macOS. Para trabajar en el código, consulta la [guía de contribución](CONTRIBUTING.md). Los cambios de cada versión están en el [historial de cambios](CHANGELOG.md).
 
@@ -20,17 +24,25 @@ La [guía de ejecución](EJECUCION.md) explica cómo compilar, configurar el tok
 | `Cargadores`, `PuntoRecarga`, `Recarga` | Interpretan el XML oficial de puntos de recarga (DATEX II) y buscan los tres más cercanos, todos o solo de carga rápida. |
 | `Margen` | Calcula, con los datos oficiales, cuánto margen ofrece un punto de recarga si alguno falla o está ocupado. |
 | `Modo` | Lo que busca el usuario: un carburante o puntos de recarga. Es la preferencia que se recuerda y la que cambian los botones. |
-| `IndiceLugares`, `Lugar`, `Geo` | Búsqueda por municipio o código postal con tolerancia a erratas, elección del lugar entre ambas fuentes y cálculos de distancia. |
+| `Toponimos`, `IndiceLugares`, `Lugar`, `Geo` | Búsqueda por municipio o código postal con tolerancia a erratas, elección del lugar entre ambas fuentes y cálculos de distancia. |
 | `Formato` | Presenta las fichas en HTML de Telegram y traduce los códigos oficiales (conectores, pagos, horarios) a lenguaje claro. |
+| `Voz`, `Consulta` | Descargan y transcriben las notas con TinyASR local e interpretan las consultas de voz y texto con las mismas reglas. |
+| `Ayuda`, `Listados` | Construyen la guía, los selectores de lugar y las páginas de resultados con sus botones. |
 | `CheapGasofaBot` | Interpreta los mensajes, atiende varios chats en paralelo (cada uno en orden), recuerda la búsqueda asociada a cada teclado y envía el mapa elegido. |
 
 ## Cómo busca
 
 El bot compara gasóleo A por defecto. Con una ubicación, empieza en 2,5 km en línea recta y amplía a 5, 10, 20 y 50 km hasta encontrar al menos tres estaciones con precio. Dentro de ese radio muestra las tres más baratas y desempata por distancia. Si hay menos de tres en 50 km, muestra las disponibles.
 
-Las consultas de texto usan un índice de códigos postales, localidades y municipios. Aceptan mayúsculas, tildes y guiones, y los nombres escritos de la forma habitual aunque la fuente los publique de otra: «A Coruña» o «Coruña» por «Coruña (A)», «Alicante» o «Alacant» por «Alicante/Alacant». Si no hay coincidencia exacta, también se busca por el principio de un nombre compuesto y se admite una letra de diferencia en nombres de cinco o más caracteres. Un código postal evita confundir localidades homónimas.
+Al pedir más opciones, el bot continúa con las estaciones restantes del radio inicial y amplía por franjas hasta 50 km. Ordena cada página por precio y calcula las diferencias respecto a la más barata de esa página. Si buscas por nombre o código postal, primero verás las estaciones de esa zona. Cuando se acaben, **Ver alrededores** permite consultar otras estaciones hasta 50 km del centro estimado, sin repetir las de la zona.
 
-El catálogo del Ministerio se descarga al arrancar y cada 10 minutos, en segundo plano: las consultas nunca esperan a una descarga y cada una se resuelve en memoria: en las mediciones locales, entre 0,05 y 0,3 ms de media, y en torno a 0,5 ms si el nombre lleva una errata. Las conversaciones de distintos usuarios se atienden en paralelo, y los mensajes de un mismo chat, en orden.
+Las consultas de texto y voz comparten un índice de localidades y municipios que se actualiza con los catálogos de precios y cargadores. Aceptan mayúsculas, tildes y guiones, y los nombres escritos de la forma habitual aunque la fuente los publique de otra: «A Coruña» o «Coruña» por «Coruña (A)», «Alicante» o «Alacant» por «Alicante/Alacant». Los códigos postales se buscan siempre de forma exacta.
+
+Puedes escribir «Torrejón» o decir «diésel en Torrejón». Si varios nombres coinciden o empiezan por esas palabras, el bot ofrece botones con la provincia y, para las localidades, su municipio. Hay ocho opciones por página. La selección se mantiene al cambiar de carburante o pasar a cargadores.
+
+Si no hay coincidencia literal, el bot compara el sonido aproximado y la distancia de edición de los nombres. Puede reconocer palabras separadas por error y confusiones como «Muy trago del Lozoya». Si hay una sola coincidencia dentro del margen, muestra el lugar elegido. Si hay empate, pide elegir. Solo se ofrecen lugares presentes en las fuentes disponibles.
+
+El catálogo del Ministerio se descarga al arrancar y cada 10 minutos, en segundo plano. Las consultas se resuelven en memoria. Las conversaciones de distintos usuarios se atienden en paralelo, y los mensajes de un mismo chat, en orden.
 
 ### Puntos de recarga
 
@@ -38,7 +50,7 @@ Los cargadores eléctricos están mucho más dispersos que las gasolineras, así
 
 Muchos sitios oficiales se llaman con un código interno del operador. En ese caso el bot muestra el nombre del lugar que aparece en la dirección (por ejemplo «Repsol») o, si no lo hay, el del operador.
 
-Por texto, el lugar se sitúa con sus gasolineras o, si no tiene ninguna, con sus propios puntos de recarga. Así se encuentran los cargadores más cercanos a cualquier pueblo, tenga o no alguno. Se prefieren las gasolineras porque la fuente de puntos de recarga asigna algunos a un municipio equivocado. Un nombre exacto siempre gana a uno parecido, venga de la fuente que venga. El listado indica el lugar elegido con su provincia («Alrededor de Abejar (Soria)») y avisa si ha corregido una errata. Si hay varios municipios con el mismo nombre, el código postal evita la duda.
+Por texto, el lugar se sitúa con sus gasolineras o, si no tiene ninguna, con sus propios puntos de recarga. Así se encuentran los cargadores más cercanos a cualquier pueblo, tenga o no alguno. Se prefieren las gasolineras porque la fuente de puntos de recarga asigna algunos a un municipio equivocado. Un nombre exacto siempre gana a uno parecido, venga de la fuente que venga. El listado indica el lugar elegido con su provincia («Alrededor de Abejar (Soria)») y avisa si ha corregido una errata. Si hay varios municipios con el mismo nombre, puedes elegir con los botones o enviar el código postal.
 
 #### Margen de cada punto
 
@@ -64,8 +76,8 @@ Si el Ministerio no responde, el bot sigue usando la última copia válida, tamb
 Pega estas líneas en `/setcommands` para tu bot:
 
 ```text
-start - Empezar a buscar gasolineras y cargadores
-help - Ver cómo buscar y cómo se comparan los precios
+start - Buscar por voz, texto o ubicación
+help - Guía de voz, gasolineras, cargadores y resultados
 diesel - Buscar gasóleo A
 gasolina95 - Buscar gasolina 95 E5
 gasolina98 - Buscar gasolina 98 E5

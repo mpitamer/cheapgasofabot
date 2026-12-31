@@ -28,7 +28,7 @@ final class Catalogo implements ServicioDatos.Datos {
     /** Grados de latitud que abarcan, con margen, el radio máximo (1° ≈ 111 km). */
     private static final double MARGEN_GRADOS = 0.46;
     /** Número máximo de estaciones que se muestran en cada listado. */
-    private static final int MAX_RESULTADOS = 3;
+    static final int MAX_RESULTADOS = 3;
 
     /** Identificador oficial de estación (IDEESS); si falta o no es numérico se deriva uno estable. */
     private static final Pattern ID_OFICIAL = Pattern.compile("[0-9]{1,20}");
@@ -38,6 +38,7 @@ final class Catalogo implements ServicioDatos.Datos {
     private final Map<String, Gasolinera> porId = new HashMap<>();
     /** Índice por localidad, municipio y código postal. */
     private final IndiceLugares<Gasolinera> lugares = new IndiceLugares<>();
+    final Toponimos<Gasolinera> toponimos = new Toponimos<>();
     /** Fecha de publicación de los precios tal como la indica el Ministerio; puede estar vacía. */
     final String fecha;
     /** Momento de publicación interpretado a partir de {@link #fecha}; null si no tiene el formato esperado. */
@@ -58,6 +59,7 @@ final class Catalogo implements ServicioDatos.Datos {
         for (var g : estaciones) {
             porId.put(g.id(), g);
             lugares.anadir(g, g.localidad(), g.municipio(), g.cp());
+            toponimos.anadir(g, g.provincia(), g.municipio(), g.localidad());
         }
     }
 
@@ -144,6 +146,7 @@ final class Catalogo implements ServicioDatos.Datos {
                 campo(obj, "Provincia"), campo(obj, "C.P."), campo(obj, "Horario"), lat, lon, precios);
     }
 
+    /** Interpreta la fecha oficial para calcular la antigüedad de los precios. */
     private static Instant interpretarFecha(String fecha) {
         try {
             return Instant.from(FORMATO_FECHA.parse(fecha));
@@ -171,6 +174,7 @@ final class Catalogo implements ServicioDatos.Datos {
         return texto(obj.get(clave));
     }
 
+    /** Devuelve texto limpio o una cadena vacía si falta el campo o tiene una estructura inesperada. */
     private static String texto(JsonElement valor) {
         return valor != null && valor.isJsonPrimitive() ? valor.getAsString().strip() : "";
     }
@@ -207,10 +211,14 @@ final class Catalogo implements ServicioDatos.Datos {
      * @return hasta tres estaciones ordenadas por precio, con distancia NaN
      */
     List<Resultado> porLugar(String consulta, Combustible tipo) {
-        var candidatas = lugares.buscar(consulta);
-        var resultados = new ArrayList<Resultado>(candidatas.size());
-        for (var g : candidatas) resultados.add(new Resultado(g, Double.NaN));
-        return masBaratas(resultados, tipo);
+        return todasPorLugar(consulta, tipo, null).stream().limit(MAX_RESULTADOS).toList();
+    }
+
+    /** Ordena todas las estaciones con precio para paginar dentro del lugar elegido. */
+    List<Resultado> todasPorLugar(String consulta, Combustible tipo, Toponimos.Opcion seleccion) {
+        var candidatas = seleccion == null ? lugares.buscar(consulta) : toponimos.grupo(seleccion);
+        return candidatas.stream().filter(g -> g.precios().containsKey(tipo))
+                .map(g -> new Resultado(g, Double.NaN)).sorted(porPrecio(tipo)).toList();
     }
 
     /**
@@ -248,43 +256,45 @@ final class Catalogo implements ServicioDatos.Datos {
      * @return hasta tres estaciones ordenadas por precio y, en caso de empate, por distancia
      */
     List<Resultado> cercanas(double lat, double lon, Combustible tipo) {
-        var resultados = new ArrayList<Resultado>();
-        var porRadio = new int[RADIOS_KM.length];
+        return alternativas(lat, lon, tipo, Set.of(), MAX_RESULTADOS);
+    }
+
+    /** Conserva el radio inicial y añade las siguientes franjas de distancia sin repetir estaciones. */
+    List<Resultado> alternativas(double lat, double lon, Combustible tipo, Set<String> excluir, int limite) {
+        var franjas = new ArrayList<List<Resultado>>();
+        for (double radio : RADIOS_KM) franjas.add(new ArrayList<>());
         // Un grado de longitud mide menos cuanto más cerca del polo; se usa la latitud más alta posible.
         double cosLat = Math.cos(Math.toRadians(Math.min(90, Math.abs(lat) + MARGEN_GRADOS)));
         double margenLon = cosLat > 1e-6 ? MARGEN_GRADOS / cosLat : 360;
         for (var g : estaciones) {
             if (!g.precios().containsKey(tipo) || Math.abs(g.latitud() - lat) > MARGEN_GRADOS) continue;
+            if (excluir.contains(g.id())) continue;
             double difLon = Math.abs(g.longitud() - lon);
             if (Math.min(difLon, 360 - difLon) > margenLon) continue;
             double distancia = g.distanciaKm(lat, lon);
             int radio = 0;
             while (radio < RADIOS_KM.length && distancia > RADIOS_KM[radio]) radio++;
             if (radio == RADIOS_KM.length) continue;
-            porRadio[radio]++;
-            resultados.add(new Resultado(g, distancia));
+            franjas.get(radio).add(new Resultado(g, distancia));
         }
-        int total = 0;
-        for (int i = 0; i < porRadio.length; i++) {
-            total += porRadio[i];
-            if (total >= MAX_RESULTADOS) {
-                double limite = RADIOS_KM[i];
-                resultados.removeIf(r -> r.distanciaKm() > limite);
-                break;
-            }
+        // El primer radio compara juntas todas sus estaciones, como en la búsqueda original.
+        var inicial = franjas.getFirst();
+        while (franjas.size() > 1 && inicial.size() < MAX_RESULTADOS) inicial.addAll(franjas.remove(1));
+        var resultados = new ArrayList<Resultado>();
+        for (var franja : franjas) {
+            franja.sort(porPrecio(tipo));
+            resultados.addAll(franja.subList(0, Math.min(franja.size(), limite - resultados.size())));
+            if (resultados.size() == limite) break;
         }
-        return masBaratas(resultados, tipo);
+        return resultados;
     }
 
     /**
-     * Descarta estaciones sin precio del carburante y se queda con las {@value #MAX_RESULTADOS} más
-     * baratas. Desempata por distancia, nombre e identificador para obtener un orden reproducible.
+     * Desempata por distancia, nombre e identificador para obtener un orden reproducible.
      */
-    private static List<Resultado> masBaratas(List<Resultado> resultados, Combustible tipo) {
-        return resultados.stream().filter(r -> r.estacion().precios().containsKey(tipo))
-                .sorted(Comparator.comparing((Resultado r) -> r.estacion().precios().get(tipo))
-                        .thenComparingDouble(Resultado::distanciaKm)
-                        .thenComparing(r -> r.estacion().nombre()).thenComparing(r -> r.estacion().id()))
-                .limit(MAX_RESULTADOS).toList();
+    static Comparator<Resultado> porPrecio(Combustible tipo) {
+        return Comparator.comparing((Resultado r) -> r.estacion().precios().get(tipo))
+                .thenComparingDouble(Resultado::distanciaKm)
+                .thenComparing(r -> r.estacion().nombre()).thenComparing(r -> r.estacion().id());
     }
 }

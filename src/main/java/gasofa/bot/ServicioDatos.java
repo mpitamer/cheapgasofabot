@@ -124,6 +124,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
     private Instant ultimoRegistro;
     private volatile Estado<T> estado;
 
+    /** Permite simular el paso del tiempo al comprobar la vigencia de los datos. */
     ServicioDatos(Config<T> config, Clock reloj) {
         this.config = config;
         this.reloj = reloj;
@@ -205,6 +206,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
         }
     }
 
+    /** Tras un fallo espacia los reintentos sin superar el intervalo normal de actualización. */
     private void programarSiguiente() {
         long minutosNormal = config.intervalo().toMinutes();
         long minutos = fallosSeguidos == 0 ? minutosNormal
@@ -378,6 +380,7 @@ final class ServicioDatos<T extends ServicioDatos.Datos> implements AutoCloseabl
         }
     }
 
+    /** Usa el nombre de la excepción si el proveedor no indica un motivo. */
     private static String motivo(Throwable e) {
         return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
     }
